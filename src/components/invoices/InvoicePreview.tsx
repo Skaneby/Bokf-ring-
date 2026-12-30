@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { sanitizeInvoiceHtml } from '../../lib/invoice';
 
 // Fakturamallen är A4-bred (~800px). På smala skärmar (iPad/mobil) ser en 1:1-iframe
 // hopklämd ut. Vi renderar därför fakturan i sin fulla logiska bredd och SKALAR ner
@@ -38,7 +39,8 @@ export function InvoicePreview({ html, className = '' }: { html: string; classNa
         <iframe
           ref={iframeRef}
           title="Förhandsvisning av faktura"
-          srcDoc={html}
+          sandbox="allow-same-origin"
+          srcDoc={sanitizeInvoiceHtml(html)}
           onLoad={measure}
           style={{
             width: LOGICAL_WIDTH,

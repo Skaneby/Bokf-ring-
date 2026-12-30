@@ -137,7 +137,8 @@ export function VoucherEntry({ editId, onEditDone }: { editId?: number | null; o
   const [vatDir,  setVatDir]  = useState<VatMode>('in');
   const [vatGross, setVatGross] = useState('');
 
-  const grossNum = parseFloat(vatGross) || 0;
+  const parseNum = (v: string | number) => parseFloat(String(v).replace(',', '.')) || 0;
+  const grossNum = parseNum(vatGross);
   const reverse  = isReverseMode(vatDir);
   const isImport = vatDir === 'non-eu-goods';
   const amountLabel = isImport
@@ -193,8 +194,8 @@ export function VoucherEntry({ editId, onEditDone }: { editId?: number | null; o
 
   // Only rows with an account selected will be saved — balance must be checked on those rows only
   const valid       = rows.filter(r => r.accountId && (r.debit || r.credit));
-  const totalDebit  = valid.reduce((s, r) => s + (parseFloat(r.debit  as string) || 0), 0);
-  const totalCredit = valid.reduce((s, r) => s + (parseFloat(r.credit as string) || 0), 0);
+  const totalDebit  = valid.reduce((s, r) => s + parseNum(r.debit), 0);
+  const totalCredit = valid.reduce((s, r) => s + parseNum(r.credit), 0);
   const diff        = Math.round((totalDebit - totalCredit) * 100) / 100;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -214,16 +215,16 @@ export function VoucherEntry({ editId, onEditDone }: { editId?: number | null; o
           await db.vouchers.update(editId, { date, description });
           await db.transactions.where('voucherId').equals(editId).delete();
           for (const row of valid) {
-            const d = parseFloat(row.debit  as string) || 0;
-            const c = parseFloat(row.credit as string) || 0;
+            const d = parseNum(row.debit);
+            const c = parseNum(row.credit);
             await db.transactions.add({ voucherId: editId, accountId: Number(row.accountId), amount: d > 0 ? d : -c });
           }
         } else {
           const vid = await db.vouchers.add({ date, description, created_at: Date.now() });
           savedVoucherId = vid as number;
           for (const row of valid) {
-            const d = parseFloat(row.debit  as string) || 0;
-            const c = parseFloat(row.credit as string) || 0;
+            const d = parseNum(row.debit);
+            const c = parseNum(row.credit);
             await db.transactions.add({ voucherId: vid, accountId: Number(row.accountId), amount: d > 0 ? d : -c });
           }
         }

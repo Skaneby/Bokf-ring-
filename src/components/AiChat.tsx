@@ -40,7 +40,6 @@ export function AiChat({ seed, onSeedConsumed }: { seed?: string | null; onSeedC
   useEffect(() => {
     getAiSettings().then(s => {
       setSettings(s);
-      setKeyInput(s.apiKey);
       if (!hasValidKey(s)) setShowSettings(true);
     });
   }, []);
@@ -71,6 +70,7 @@ export function AiChat({ seed, onSeedConsumed }: { seed?: string | null; onSeedC
       const next: AiSettings = { apiKey: keyInput.trim(), validatedAt: new Date().toISOString().slice(0, 10) };
       await saveAiSettings(next);
       setSettings(next);
+      setKeyInput('');
       setKeyMsg({ ok: true, text: 'Nyckeln fungerar och är sparad ✓' });
       setShowSettings(false);
     } else {
@@ -159,8 +159,14 @@ export function AiChat({ seed, onSeedConsumed }: { seed?: string | null; onSeedC
               type="password"
               value={keyInput}
               onChange={e => { setKeyInput(e.target.value); setKeyMsg(null); }}
-              placeholder="AIza…"
+              placeholder={keyOk ? 'Klistra in ny nyckel för att byta…' : 'AIza…'}
               aria-label="Gemini API-nyckel"
+              autoComplete="off"
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="off"
+              data-1p-ignore
+              data-lpignore="true"
               className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
             <button

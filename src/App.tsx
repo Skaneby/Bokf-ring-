@@ -1,7 +1,11 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Dashboard } from './components/Dashboard';
 import { VoucherEntry } from './components/VoucherEntry';
-import { initializeDb, clearIdentity, wipeBokforing, db, DbIdentity } from './db';
+import {
+  initializeDb, clearIdentity, wipeBokforing, db, DbIdentity,
+  getLastSyncedAt, getLatestPostTimestamp, subscribeMutations,
+} from './db';
 import { exportBackup } from './lib/backup';
 import { isOnboardingDone, markOnboardingDone } from './lib/ai';
 import {
@@ -17,7 +21,7 @@ import { AppVersion } from './components/AppVersion';
 import { DriveSync } from './components/DriveSync';
 import {
   LayoutDashboard, BookOpen, FileText, List, Download, Menu, Link, FileJson, RefreshCw, Receipt,
-  Sparkles, HelpCircle, ScanLine,
+  Sparkles, HelpCircle, ScanLine, AlertTriangle, CloudUpload,
 } from 'lucide-react';
 
 // Lazy-laddade flikar — hålls utanför startbundeln
@@ -101,6 +105,42 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [saver, setSaver] = useState<AutoSaver | null>(null);
   const [dbRevision, setDbRevision] = useState<number | null>(null);
+  const [driveState, setDriveState] = useState<GDrive.DriveState>(() => GDrive.getState());
+  const [mutationTick, setMutationTick] = useState(0);
+  const [syncTimes, setSyncTimes] = useState<{ latest: number; synced: number | null }>({ latest: 0, synced: null });
+  const voucherCount = useLiveQuery(() => (ready ? db.vouchers.count() : 0), [ready]) ?? 0;
+  const invoiceCount = useLiveQuery(() => (ready ? db.invoices.count() : 0), [ready]) ?? 0;
+
+  useEffect(() => GDrive.subscribe(setDriveState), []);
+  useEffect(() => subscribeMutations(() => setMutationTick(t => t + 1)), []);
+
+  useEffect(() => {
+    if (!ready || !hasData) return;
+    let active = true;
+    Promise.all([getLatestPostTimestamp(), getLastSyncedAt()])
+      .then(([latest, synced]) => { if (active) setSyncTimes({ latest, synced }); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [ready, hasData, mutationTick, driveState.lastSync, saveStatus]);
+
+  const hasRecords = voucherCount > 0 || invoiceCount > 0;
+  const hasSyncError = driveState.status === 'error' || saveStatus === 'error';
+  const isUnsynced = hasRecords && (
+    hasSyncError ||
+    driveState.hasUnsyncedChanges ||
+    syncTimes.latest > (syncTimes.synced ?? 0)
+  );
+
+  // Varna innan användaren stänger fliken om det finns osynkade poster
+  useEffect(() => {
+    if (!isUnsynced) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isUnsynced]);
 
   useEffect(() => {
     let done = false;
@@ -372,6 +412,81 @@ export default function App() {
 
         <main className="flex-1 overflow-auto p-5 md:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto max-w-5xl">
+            {hasSyncError && hasRecords && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                  <span className="min-w-0 break-words">
+                    {driveState.status === 'error'
+                      ? (driveState.error ?? 'Synkfel mot Google Drive.')
+                      : 'Kunde inte spara till bokföringsfilen.'}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    if (driveState.status === 'error' && driveState.signedIn) GDrive.push();
+                    if (saveStatus === 'error') saver?.flush();
+                  }}
+                  className="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 transition-colors"
+                >
+                  Försök igen
+                </button>
+              </div>
+            )}
+            {!hasSyncError && isUnsynced && (driveState.signedIn || filMeta?.handle) && (
+              <div
+                role="status"
+                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span className="min-w-0">
+                    Osynkade ändringar — dina senaste poster är inte verifierat sparade ännu.
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    if (driveState.signedIn) GDrive.push();
+                    if (filMeta?.handle) saver?.flush();
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 transition-colors"
+                >
+                  <CloudUpload className="h-3.5 w-3.5" /> Synka nu
+                </button>
+              </div>
+            )}
+            {!hasSyncError && isUnsynced && !driveState.signedIn && !filMeta?.handle && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span className="min-w-0">
+                    Databasen är inte synkad — dina poster finns bara lokalt i webbläsaren.
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {GDrive.isConfigured() && (
+                    <button
+                      onClick={() => { GDrive.signIn().catch(() => {}); }}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 transition-colors"
+                    >
+                      Synka med Drive
+                    </button>
+                  )}
+                  <button
+                    onClick={() => exportBackup()}
+                    className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 transition-colors"
+                  >
+                    Säkerhetskopiera nu
+                  </button>
+                </div>
+              </div>
+            )}
             <Suspense fallback={<Loading />}>
               {tab === 'dashboard' && <Dashboard />}
               {/* VoucherEntry hålls monterad — halvskrivna verifikationer

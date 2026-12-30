@@ -1,5 +1,37 @@
 # Todo — Lokal Bokföring
 
+## Status: December 2026
+
+### Mall-synk (claude-project-template) & säkerhetsgranskning ✓
+- [x] Synkat `.claude/rules/`, `.claude/settings.json`, `.claude/agents/code-reviewer.md`, `.agents/` och `.gemini/` från `claude-project-template` (behöll egna svenska `.claude/commands/*.md`, `dokumentation.md` och `rutinarbete.md`)
+- [x] Lagt till `GEMINI.md` och `AGENTS.md` (med pekare till `CLAUDE.md`) samt uppdaterat `.gitignore` (spårar agentträd, ignorerar lokala overrides + `*.key`/`*.pem`/`*.p12`/`*service-account*.json`)
+- [x] Uppdaterat `CLAUDE.md` (Dexie v5 + `customers`, `BatchScan`, `DriveSync`, `SruExportPanel`, `gdrive.ts`, `@.claude/rules/*`-importer, 713 tester) och `README.md`
+- [x] Lagt till säkerhetskontroll i `.claude/commands/review.md`
+- [x] Härdat faktura-HTML (`esc`, `isDataImage` blockerar SVG, `sanitizeInvoiceHtml` inkl. `<base>`/`vbscript:`/`data:text/html`, `injectPrintCsp`, `sandbox="allow-same-origin"` i `InvoicePreview`) och `declaration.ts` (`esc` + `blankettTitle`)
+- [x] Blockerat `image/svg+xml` i `attachments.ts` och lagt till `noopener,noreferrer` + tvingad nedladdning för osäkra MIME-typer
+- [x] Lagt till `sanitizeOcrError()` i `ocr.ts` och kopplat in i `BatchScan.tsx` så API-nycklar/råa SDK-fel aldrig visas i UI
+- [x] Flyttat Google OAuth `access_token` från URL-query till POST-body i `gdrive.ts`
+- [x] Förbättrat BYOK-hygien i `AiChat.tsx` (ingen förifylld nyckel, rensas efter validering, `autoComplete="off"`, `data-1p-ignore`, `data-lpignore="true"`)
+- [x] Lagt till `no-referrer` i `index.html` och säkerhetsheaders i `netlify.toml`
+- [x] Tagit bort oanvända `sharp` (devDep) och kört icke-brytande `npm audit fix` (21 → 4 sårbarheter: **0 critical, 0 high, 4 moderate**)
+- [x] Lagt till `src/vite-env.d.ts` (`/// <reference types="vite/client" />`) — `npm run lint` passerar med 0 fel
+- [x] Lagt till 11 säkerhetstester i `src/test.ts` (sektion 31) och ett `@desktop` säkerhets-E2E-test i `e2e/app.spec.ts`
+
+- [x] Härdat Google Drive-synk i `src/lib/gdrive.ts` med konfliktskydd (`remote-newer`, `local-newer`, `different`, `empty-local`, tidsstämpel-konflikt vid samma revision), revisionsökning (`bumpIdentity()`), mutex (`isSyncing`), read-back-verifiering efter uppladdning och try/catch i `DriveSync.tsx`
+- [x] Infört obligatoriska tidsstämplar (`created_at` + `updated_at`) via Dexie-hooks på alla 7 datatabeller i `src/db.ts`, `latestPostAt` + 64-bitars FNV-1a-kontrollsumma + `verifyBackupIntegrity()` i `src/lib/backup.ts`
+- [x] Lagt till responsiv varningsbanner för osynkad DB / synkfel / osynkade ändringar + `beforeunload`-skydd i `src/App.tsx` och verifierad synkstatus i `src/components/DriveSync.tsx`
+- [x] Skapat `scripts/verify-all.ts` (`npm run test:verify`) — verifierar samtliga beräkningar (Svit A) samt 11 Google Drive-synk-, tidsstämpel-, checksumma- och read-back-invarianter (Svit B)
+- [x] Granskat & härdat UI-kalkyler och tabeller: `formatCurrency()` klämmer `−0,00`/`1e-16`, `ResultatTab`/`BalansTab` använder ren `reduce()` och döljer dammposter (`< 0,005`), `SkattTab` visar nu rutorna `20–32` & `50–62` (matchar `MomsTab` och summerar exakt till ruta `49`), `VoucherEntry` accepterar svenskt decimalkomma, plus `@desktop UI-tabeller` E2E-test över alla 7 rapport-/översiktsvvyer
+
+**Review:**
+- **Lint (`tsc --noEmit`):** 0 fel.
+- **Enhetstester (`npm run test`):** 715 godkända, 0 misslyckade (inkl. `formatCurrency(-0)` och v1-backup utan checksumma).
+- **Verifieringsskript (`npm run test:verify`):** 80 godkända, 0 misslyckade (Svit A beräkningar + Svit B Google Drive-synk, tidsstämplar, checksumma & read-back-verifiering).
+- **E2E (`npm run test:e2e`):** 10/10 godkända (7 desktop + 3 mobil, inkl. `@desktop UI-tabeller` som verifierar Översikt, Resultaträkning, Balansräkning, Huvudbok, Moms, Skatt & Deklaration samt Deklaration NE i webbläsaren).
+- **Bygge (`npm run build`):** Rent produktionsbygge (PWA `generateSW`, 24 entries / 696,47 KiB).
+- **Nyckelskanning (`dist/`):** `CLEAN` — inga AI-nycklar i bundeln eller git-historiken.
+- **Kvarvarande beroendeadvisories:** 4 moderate i `glob`/`minimatch` via `vite-plugin-pwa@1.2.0` (kräver `--force` nedgradering till `1.1.0`; lämnas tills uppströms-patch släpps).
+
 ## Status: Juli 2026
 
 ### Kritiskt att göra manuellt

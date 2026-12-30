@@ -5,6 +5,8 @@ export interface Account {
   name: string;
   type: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
   vatCode?: string;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface Voucher {
@@ -12,6 +14,7 @@ export interface Voucher {
   date: string; // YYYY-MM-DD
   description: string;
   created_at: number;
+  updated_at?: number;
 }
 
 export interface Transaction {
@@ -19,6 +22,8 @@ export interface Transaction {
   voucherId: number;
   accountId: number;
   amount: number; // Positive = Debit, Negative = Credit
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface InvoiceRow {
@@ -52,6 +57,7 @@ export interface Invoice {
   // aldrig även om företagsuppgifter/mall ändras senare
   documentHtml?: string;
   created_at: number;
+  updated_at?: number;
 }
 
 export interface Setting {
@@ -69,6 +75,7 @@ export interface Attachment {
   size: number;   // bytes
   data: ArrayBuffer;
   created_at: number;
+  updated_at?: number;
 }
 
 // Manuella justeringar per blankettrad — bokförda värden räknas alltid om
@@ -94,6 +101,7 @@ export interface Declaration {
   fields: Record<string, DeclarationField>; // lineId ('R1' …) → justering
   status: 'draft' | 'klar';
   submission?: DeclarationSubmission;
+  created_at?: number;
   updated_at: number;
 }
 
@@ -107,6 +115,8 @@ export interface Customer {
   email?: string;
   reference?: string;
   lastUsed: number; // unix-ms — styr sorteringsordningen i träfflistan
+  created_at?: number;
+  updated_at?: number;
 }
 
 export class AccountingDB extends Dexie {
@@ -164,6 +174,61 @@ export class AccountingDB extends Dexie {
       attachments: '++id, voucherId',
       customers: '++id, name, lastUsed'
     });
+
+    // Tvinga tidsstämplar (created_at + updated_at) på ALLA dataposter och
+    // meddela synk-spårningen vid varje lokal ändring.
+    const stampedTables: Table<unknown, unknown>[] = [
+      this.accounts, this.vouchers, this.transactions,
+      this.invoices, this.declarations, this.attachments, this.customers,
+    ];
+    for (const table of stampedTables) {
+      table.hook('creating', (_primKey, obj) => {
+        const rec = obj as { created_at?: number; updated_at?: number };
+        const now = Date.now();
+        if (typeof rec.created_at !== 'number' || !Number.isFinite(rec.created_at)) {
+          rec.created_at = now;
+        }
+        if (typeof rec.updated_at !== 'number' || !Number.isFinite(rec.updated_at)) {
+          rec.updated_at = rec.created_at;
+        }
+        if (!syncSuppressed) notifyLocalMutation();
+      });
+      table.hook('updating', (mods) => {
+        if (!syncSuppressed) notifyLocalMutation();
+        if (!('updated_at' in mods)) {
+          return { updated_at: Date.now() };
+        }
+        return undefined;
+      });
+      table.hook('deleting', () => {
+        if (!syncSuppressed) notifyLocalMutation();
+      });
+    }
+  }
+}
+
+// ── Lokal ändrings- & synkspårning ───────────────────────────────────────────
+
+let syncSuppressed = false;
+const mutationListeners = new Set<() => void>();
+
+function notifyLocalMutation(): void {
+  mutationListeners.forEach(cb => cb());
+}
+
+export function subscribeMutations(cb: () => void): () => void {
+  mutationListeners.add(cb);
+  return () => { mutationListeners.delete(cb); };
+}
+
+/** Kör en återställning/rensning utan att markera databasen som osynkad. */
+export async function withSyncSuppressed<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = syncSuppressed;
+  syncSuppressed = true;
+  try {
+    return await fn();
+  } finally {
+    syncSuppressed = prev;
   }
 }
 
@@ -443,4 +508,44 @@ export function compareDb(
   if (!local) return 'no-local';
   if (local.id !== file.dbId) return 'different';
   return (file.revision ?? 0) >= local.revision ? 'same' : 'local-newer';
+}
+
+// ── Senast synkad & senaste post-tidsstämpel ─────────────────────────────────
+
+const LAST_SYNCED_KEY = 'lastSyncedAt';
+
+export async function markSynced(at = Date.now()): Promise<void> {
+  await db.settings.put({ key: LAST_SYNCED_KEY, value: at });
+}
+
+export async function getLastSyncedAt(): Promise<number | null> {
+  const row = await db.settings.get(LAST_SYNCED_KEY);
+  return typeof row?.value === 'number' && Number.isFinite(row.value) ? row.value : null;
+}
+
+/** Returnerar högsta updated_at/created_at över alla dataposter (0 om databasen är tom). */
+export async function getLatestPostTimestamp(): Promise<number> {
+  const [vouchers, transactions, invoices, attachments, declarations, customers] =
+    await Promise.all([
+      db.vouchers.toArray(),
+      db.transactions.toArray(),
+      db.invoices.toArray(),
+      db.attachments.toArray(),
+      db.declarations.toArray(),
+      db.customers.toArray(),
+    ]);
+  let max = 0;
+  const check = (r: { created_at?: number; updated_at?: number }) => {
+    const t = typeof r.updated_at === 'number' && Number.isFinite(r.updated_at)
+      ? r.updated_at
+      : (typeof r.created_at === 'number' && Number.isFinite(r.created_at) ? r.created_at : 0);
+    if (t > max) max = t;
+  };
+  for (const r of vouchers) check(r);
+  for (const r of transactions) check(r);
+  for (const r of invoices) check(r);
+  for (const r of attachments) check(r);
+  for (const r of declarations) check(r);
+  for (const r of customers) check(r);
+  return max;
 }

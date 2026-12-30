@@ -1,0 +1,17 @@
+description = "Perform a severity-ranked security audit (secrets, injections, auth, access control, dependencies)"
+
+prompt = """
+Perform a thorough security audit of: {{args}}
+
+Use high effort level (state this).
+
+Audit against:
+1. Secrets & Sensitive Data: hardcoded keys/tokens/passwords, gitignore coverage, PII/secrets in logs or errors.
+2. Input Validation & Injection: SQL/NoSQL injection, command injection, XSS, path traversal, SSRF.
+3. Auth & Access Control: missing server-side auth, IDOR, overly permissive CORS/IAM/Firebase rules, insecure cookies.
+4. Dependencies & Supply Chain: lockfiles, known CVEs, unsafe scripts.
+5. Error Handling & Deployment: debug flags, stack trace leaks, rate limiting, security headers & CSP.
+6. Architecture-Specific Controls (when applicable — see .agents/rules/security-architecture.md): multi-tenant Postgres RLS, AES-256-GCM tenant-AAD encryption, 8-point browser BYOK secret standard, DNS-checked SSRF defense, raw-body webhook HMAC, append-only audit_logs, and SHA-256 hashed session tokens.
+
+Report findings in order of severity (Critical -> High -> Medium -> Low) with exact file/line references, concrete risk, and root-cause remediation.
+"""

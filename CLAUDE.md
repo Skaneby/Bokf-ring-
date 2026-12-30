@@ -54,18 +54,20 @@ git push origin main
 ```
 src/
   App.tsx              — routing, editId-state, välkomstskärm-logik, hasData-check
-  db.ts                — Dexie-schema v4 (accounts, vouchers, transactions, invoices, settings, declarations, attachments); defaultAccounts (BAS-standardkontoplan) backfyllas i befintliga databaser vid uppstart
+  db.ts                — Dexie-schema v5 (accounts, vouchers, transactions, invoices, settings, declarations, attachments, customers); defaultAccounts (BAS-standardkontoplan) backfyllas i befintliga databaser vid uppstart
   main.tsx             — React-root mount, ErrorBoundary, ?reset=1-flöde, SW-uppdatering
-  test.ts              — 702 enhetstester (Node + fake-indexeddb)
+  test.ts              — 715 enhetstester (Node + fake-indexeddb)
   seed.ts              — testdata: buildSeedBackup()/seedDatabase() fyller hela appen med en årsbokföring 2025 (alla momssatser, omvänd moms, import, fakturor, bilaga) för test mot Skatteverkets testtjänst; deterministisk
-e2e/app.spec.ts        — 6 E2E-tester (Playwright): desktop + mobil, UI och uträknade belopp
+e2e/app.spec.ts        — 9 E2E-tester (10 körningar: 7 desktop + 3 mobil, Playwright): UI, samtliga kalkyler i alla tabeller och säkerhet
   components/
     ErrorBoundary.tsx  — fångar renderfel; visar felmeddelande + "Ladda om" istället för vit skärm
     Welcome.tsx        — skapa bokföring: namn + databasfil (FS Access API) / utan fil / öppna fil / JSON / SIE4
     OpenBokforing.tsx  — startgate när appen minns en bokföringsfil: "Öppna <namn>" (behörighet + inläsning)
     Dashboard.tsx      — KPI-kort; använd useLiveQuery i toppen (INTE i JSX)
     VoucherEntry.tsx   — bokföringsformulär, momshjälp, OCR-skanning, snabbval (TEMPLATE_LABELS)
+    BatchScan.tsx      — massaskanning av flera kvitton parallellt via Gemini Vision (underkomponenter i batchscan/)
     ChartOfAccounts.tsx — kontoplan CRUD; radering blockeras om kontot har transaktioner
+    DriveSync.tsx      — Google Drive-sync UI (visas endast om VITE_GOOGLE_CLIENT_ID är satt)
     Reports.tsx        — tunn flik-router (~70 rader); flikarna bor i reports/
     GeminiImport.tsx   — importera verifikationer från Gemini JSON-export
     AiChat.tsx         — AI-chattbot (egen Gemini-nyckel, valideras); expert på skatt/juridik/appen; seed-prop auto-startar chatten fokuserad (kontextuell hjälp)
@@ -75,7 +77,7 @@ e2e/app.spec.ts        — 6 E2E-tester (Playwright): desktop + mobil, UI och ut
     invoices/
       InvoiceForm.tsx  — skapa faktura; metod väljs per faktura (faktura/kontant)
       InvoiceList.tsx  — statusfilter, visa (inbäddad visare med Tillbaka-knapp)/skriv ut/dela/e-posta ARKIVERAD fil, registrera betalning, makulera
-      InvoicePreview.tsx — skalad iframe-förhandsvisning av fakturan (transform: scale till containerbredd) — används i visaren + InvoiceSettings; ger korrekt A4-vy även på iPad/mobil
+      InvoicePreview.tsx — skalad sandboxed iframe-förhandsvisning av fakturan (transform: scale till containerbredd) — används i visaren + InvoiceSettings; ger korrekt A4-vy även på iPad/mobil
       InvoiceSettings.tsx — företagsuppgifter, nummerserie, WYSIWYG-temaredigerare + avancerat HTML-läge
     reports/
       shared.tsx       — Card / Row / TotalRow / buildBalMap
@@ -85,9 +87,11 @@ e2e/app.spec.ts        — 6 E2E-tester (Playwright): desktop + mobil, UI och ut
       MomsTab.tsx      — momsrapport per period (rutorna 05-49; 20-32 omvänd skattskyldighet + 50-62 varuimport visas när sådana köp finns)
       SkattTab.tsx     — NE-bilaga (översikt), egenavgifter, momsdeklaration, årsavslut
       DeklarationTab.tsx — blankettvy NE/INK2 per beskattningsår: justera rader, skriv ut, status, SRU-export
+      SruExportPanel.tsx — validering, generering och nedladdning av INFO.SRU + BLANKETTER.SRU med inlämningsguide
       BackupTab.tsx    — JSON-backup, SIE4 import/export, "Byt bokföring"
   lib/
     backup.ts          — buildBackupData()/applyBackupData() v3: ALLA tabeller + settings (ej ai/handle); exportBackup()
+    gdrive.ts          — Google Drive appDataFolder-sync via Google Identity Services (kräver VITE_GOOGLE_CLIENT_ID)
     sie.ts             — exportSIE() / importSIE(content, 'merge'|'replace') / decodeSIEBuffer (CP437)
     vat.ts             — splitVat() / vatRows() / VAT_OUT / VAT_IN + reverseChargeRows() (omvänd skattskyldighet: tjänst 4531-4537, EU-varor 4515-4518, import 4545-4547; ut 2614/2624/2634, 2615/2625/2635, 2616/2626/2636; in 2645) — REVERSE_LABELS är enda källan till lägeslistan; testbar logik
     ocr.ts             — scanReceipt(file) via Gemini Vision
@@ -196,7 +200,8 @@ Alla rapporter läser `transactions`-tabellen. Det finns ingen separat rapportda
 ## Utvecklingsflöde
 ```bash
 npm run dev          # lokal dev (http://localhost:5173/)
-npm run test         # kör 702 enhetstester
+npm run test         # kör 713 enhetstester
+npm run test:verify  # kör 80 verifieringar: alla beräkningar + tidsstämplar + Google Drive-synkskydd (scripts/verify-all.ts)
 npm run test:e2e     # E2E i webbläsare (desktop + mobil) — kräver Chromium
 npm run build        # produktionsbygge — verifiera alltid innan push
 git push origin main # triggar deploy automatiskt (~40 sek)
@@ -223,122 +228,18 @@ Regler:
 
 ---
 
-## Effort Levels
+## Delade regler (från claude-project-template)
 
-Select effort based on task complexity — state which level you're using and why.
+@.claude/rules/effort-levels.md
+@.claude/rules/workflow.md
+@.claude/rules/verification.md
+@.claude/rules/principles.md
+@.claude/rules/security-architecture.md
+@.claude/rules/apple-hig.md
 
-| Task type | Effort |
-|---|---|
-| Typos, simple renames, obvious one-liners | standard |
-| New features, bug investigation, refactors | high |
-| Architecture decisions, migrations, unknown failure modes, cross-cutting changes | xhigh |
+Projektspecifikt: se `tasks/todo.md` för aktiv plan och `tasks/lessons.md` för tidigare korrigeringar.
+Övriga agentträd: se `GEMINI.md` / `.agents/` (Antigravity & Gemini CLI) och `AGENTS.md` (Codex/Cursor m.fl.).
 
-Drop back to `high` after a heavy task is done. Do not run `xhigh` on routine work.
-
----
-
-## Workflow Orchestration
-
-### 1. Plan First
-
-Enter plan mode for ANY non-trivial task (3+ steps or architectural decisions).
-
-If something goes sideways: STOP and re-plan immediately — do not keep pushing.
-
-Use plan mode for verification steps, not just building.
-
-Write detailed specs upfront to reduce ambiguity.
-
-### 2. Extended Thinking for Hard Problems
-
-For architectural decisions, non-obvious bugs, or unfamiliar failure modes:
-reason through at least 3 approaches before recommending one.
-Show trade-offs explicitly. Do not jump to the first solution that comes to mind.
-
-### 3. When to Suggest a Dynamic Workflow
-
-If a task spans 5+ files, requires parallel investigation, or involves a migration:
-suggest running as a Dynamic Workflow before starting.
-Include the word "workflow" in the plan summary so Claude Code can trigger orchestration.
-
-### 4. Subagent Strategy
-
-Use subagents to keep the main context window clean.
-
-Offload research, exploration, and parallel analysis to subagents.
-
-One task per subagent for focused execution.
-
-For complex problems: throw more compute at it via subagents rather than cramming into one context.
-
-### 5. Self-Improvement Loop
-
-After ANY correction from the user: update `tasks/lessons.md` with the pattern.
-
-Write rules that prevent the same mistake from recurring.
-
-Ruthlessly iterate on these lessons until mistake rate drops.
-
-Review lessons at session start for relevant context.
-
-### 6. Verification Before Done
-
-Never mark a task complete without proving it works.
-
-**Mandatory checklist before marking done:**
-- [ ] Tests pass
-- [ ] No regressions introduced
-- [ ] Edge cases considered
-- [ ] Diff reviewed against main
-
-If any item fails: re-enter planning. Do NOT patch around it.
-
-Ask yourself: "Would a staff engineer approve this?"
-
-### 7. Demand Elegance (Balanced)
-
-For non-trivial changes: pause and ask "is there a more elegant way?"
-
-If a fix feels hacky: "Knowing everything I know now, implement the elegant solution."
-
-Skip this for simple, obvious fixes — do not over-engineer.
-
-Challenge your own work before presenting it.
-
-### 8. Autonomous Bug Fixing
-
-When given a bug report: just fix it. Do not ask for hand-holding.
-
-Point at logs, errors, failing tests — then resolve them.
-
-Zero context switching required from the user.
-
-Go fix failing CI tests without being told how.
-
----
-
-## Task Management
-
-1. **Plan First**: Write plan to `tasks/todo.md` with checkable items
-2. **Verify Plan**: Check in before starting implementation
-3. **Track Progress**: Mark items complete as you go
-4. **Explain Changes**: High-level summary at each step
-5. **Document Results**: Add review section to `tasks/todo.md`
-6. **Capture Lessons**: Update `tasks/lessons.md` after corrections
-
----
-
-## Core Principles
-
-**Simplicity First**: Make every change as simple as possible. Impact minimal code.
-
-**No Laziness**: Find root causes. No temporary fixes. Senior developer standards.
-
-**Minimal Impact**: Changes should only touch what is necessary. Avoid introducing bugs.
-
-**Comment on Code**: Write clear and understandable comments for developers to follow.
-
-**Think Before Proposing**: For architectural decisions or non-obvious bugs, reason through trade-offs before presenting a solution. Show your reasoning when it matters.
 
 ---
 

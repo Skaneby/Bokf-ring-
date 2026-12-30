@@ -5,7 +5,7 @@
 import { db, Attachment } from '../db';
 
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MB per bilaga
-export const ALLOWED_ATTACHMENT_TYPES = /^(image\/|application\/pdf$)/;
+export const ALLOWED_ATTACHMENT_TYPES = /^(image\/(jpeg|png|gif|webp|avif|heic|heif|bmp)|application\/pdf)$/;
 
 export class AttachmentError extends Error {}
 
@@ -48,10 +48,20 @@ export function attachmentCounts(attachments: Attachment[]): Map<number, number>
   return map;
 }
 
-// Öppnar bilagan i ny flik (bild/PDF renderas av webbläsaren)
+// Öppnar säkra bilagor (bild/PDF) i ny flik; okända/riskabla MIME-typer
+// (t.ex. äldre SVG-bilagor) laddas ned istället för att renderas same-origin.
 export function openAttachment(att: Attachment): void {
+  if (!ALLOWED_ATTACHMENT_TYPES.test(att.type)) {
+    const url = URL.createObjectURL(new Blob([att.data], { type: 'application/octet-stream' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = att.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
   const url = URL.createObjectURL(new Blob([att.data], { type: att.type }));
-  window.open(url, '_blank');
+  window.open(url, '_blank', 'noopener,noreferrer');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 

@@ -23,6 +23,26 @@ export async function hasOcrKey(): Promise<boolean> {
   return apiKey.trim().length > 0;
 }
 
+// Sanerar felmeddelanden från OCR-flödet så att varken API-nycklar eller råa
+// SDK-detaljer visas i UI:t.
+export function sanitizeOcrError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw === OCR_NO_KEY_MESSAGE) return OCR_NO_KEY_MESSAGE;
+  const cleaned = raw
+    .replace(/AIza[A-Za-z0-9_-]+/g, '[REDACTED]')
+    .replace(/key=[^&\s]+/gi, 'key=[REDACTED]');
+  if (/API key not valid|API_KEY_INVALID|400|403/i.test(cleaned)) {
+    return 'Gemini-nyckeln avvisades — kontrollera den under AI-fliken.';
+  }
+  if (/quota|429/i.test(cleaned)) {
+    return 'Gemini-kvoten är slut — försök igen senare.';
+  }
+  if (/JSON|Unexpected token/i.test(cleaned)) {
+    return 'Kunde inte tolka svaret från Gemini — försök igen eller fyll i manuellt.';
+  }
+  return 'Kunde inte läsa kvittot. Kontrollera internetanslutningen och försök igen.';
+}
+
 export async function scanReceipt(file: File): Promise<ReceiptData> {
   // Använd användarens EGNA lokalt sparade nyckel (samma som AI-chatten).
   // Ingen nyckel bäddas in i appen — varje användare har sin egen kvot och
@@ -31,13 +51,14 @@ export async function scanReceipt(file: File): Promise<ReceiptData> {
   const key = apiKey.trim();
   if (!key) throw new Error(OCR_NO_KEY_MESSAGE);
 
-  const base64 = await toBase64(file);
-  // Ladda SDK:n först när skanning används — hålls utanför startbundeln
-  const { GoogleGenerativeAI } = await import('@google/generative-ai');
-  const genAI = new GoogleGenerativeAI(key);
-  const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+  try {
+    const base64 = await toBase64(file);
+    // Ladda SDK:n först när skanning används — hålls utanför startbundeln
+    const { GoogleGenerativeAI } = await import('@google/generative-ai');
+    const genAI = new GoogleGenerativeAI(key);
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
-  const prompt = `Du är en assistent som läser kvitton och fakturor.
+    const prompt = `Du är en assistent som läser kvitton och fakturor.
 Analysera bilden och extrahera följande information i JSON-format:
 {
   "date": "YYYY-MM-DD eller null",
@@ -48,21 +69,24 @@ Analysera bilden och extrahera följande information i JSON-format:
 }
 Svara ENBART med giltig JSON, ingen annan text.`;
 
-  const result = await model.generateContent([
-    prompt,
-    { inlineData: { mimeType: file.type as any, data: base64 } },
-  ]);
+    const result = await model.generateContent([
+      prompt,
+      { inlineData: { mimeType: file.type as any, data: base64 } },
+    ]);
 
-  const text = result.response.text().trim().replace(/```json|```/g, '').trim();
-  const parsed = JSON.parse(text);
+    const text = result.response.text().trim().replace(/```json|```/g, '').trim();
+    const parsed = JSON.parse(text);
 
-  return {
-    date:    isValidDate(parsed.date) ? parsed.date : undefined,
-    amount:  typeof parsed.amount === 'number' ? parsed.amount : undefined,
-    vatRate: [0, 6, 12, 25].includes(parsed.vatRate) ? parsed.vatRate : undefined,
-    vendor:  typeof parsed.vendor === 'string' ? parsed.vendor : undefined,
-    vatDir:  parsed.vatDir === 'out' ? 'out' : 'in', // default 'in' — most scanned docs are purchase receipts
-  };
+    return {
+      date:    isValidDate(parsed.date) ? parsed.date : undefined,
+      amount:  typeof parsed.amount === 'number' ? parsed.amount : undefined,
+      vatRate: [0, 6, 12, 25].includes(parsed.vatRate) ? parsed.vatRate : undefined,
+      vendor:  typeof parsed.vendor === 'string' ? parsed.vendor : undefined,
+      vatDir:  parsed.vatDir === 'out' ? 'out' : 'in', // default 'in' — most scanned docs are purchase receipts
+    };
+  } catch (err) {
+    throw new Error(sanitizeOcrError(err));
+  }
 }
 
 function toBase64(file: File): Promise<string> {

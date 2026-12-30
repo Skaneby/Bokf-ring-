@@ -1,0 +1,17 @@
+description = "Review a diff or change against the verification checklist"
+
+prompt = """
+Review: {{args}}
+
+Check against:
+- [ ] Tests pass
+- [ ] No regressions introduced
+- [ ] Edge cases considered
+- [ ] Diff reviewed against main
+- [ ] Root cause fixed, not patched around
+- [ ] Minimal impact (touches only what is necessary)
+- [ ] No hardcoded secrets, injection flaws, or auth/access-control gaps
+- [ ] Apple HIG compliance (if UI or visual assets changed)
+
+Flag anything that fails in order of severity and suggest a fix. Do not patch around a failing item — re-enter planning instead.
+"""

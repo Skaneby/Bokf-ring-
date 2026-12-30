@@ -1,0 +1,25 @@
+{
+  "init-tasks": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bash .agents/hooks/init-tasks.sh --antigravity",
+        "timeout": 10
+      }
+    ]
+  },
+  "security-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 .agents/hooks/security-guard.py --antigravity",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -4,6 +4,7 @@
 // eget bokföringsläge. Taggar: @both körs i båda projekten, @desktop/@mobile
 // i respektive. Kör: npm run test:e2e
 
+import { readFileSync } from 'node:fs';
 import { test, expect, Page } from '@playwright/test';
 
 // Belopp formateras med sv-SE (mellanslag/nbsp + "kr") — normalisera före jämförelse
@@ -361,4 +362,224 @@ test('@mobile responsivitet: hamburgermeny, formulärlayout, ingen horisontell s
     );
     expect(overflow, `${tab}: horisontell overflow`).toBeLessThanOrEqual(0);
   }
+});
+
+test('@desktop säkerhet: sandboxed fakturavisare blockerar XSS och AI-nyckel läcker ej i DOM eller backup', async ({ page }) => {
+  const FAKE_KEY = 'AIzaSyE2eSecretTestKey999999';
+  await freshStart(page);
+
+  // 1. Lagra en fejkad validerad AI-nyckel direkt i IndexedDB
+  await page.evaluate(async (key) => {
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('AccountingDB');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('settings', 'readwrite');
+        tx.objectStore('settings').put({
+          key: 'ai',
+          value: { apiKey: key, validatedAt: '2026-12-30' },
+        });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }, FAKE_KEY);
+
+  // 2. Öppna AI-inställningar och verifiera BYOK-hygien (ingen förifylld nyckel, autocomplete=off)
+  await gotoTab(page, 'AI-hjälp');
+  await page.getByLabel('AI-inställningar').click();
+  const keyInput = page.getByLabel('Gemini API-nyckel');
+  await expect(keyInput).toBeVisible();
+  await expect(keyInput).toHaveValue('');
+  await expect(keyInput).toHaveAttribute('autocomplete', 'off');
+  await expect(page.getByText(/Nyckel validerad 2026-12-30/)).toBeVisible();
+
+  // 3. Skapa en faktura
+  await gotoTab(page, 'Fakturor');
+  await page.getByRole('button', { name: 'Ny faktura' }).click();
+  await page.getByPlaceholder('Kund AB').fill('XSS Testkund AB');
+  await page.getByLabel('Beskrivning rad 1').fill('Säkerhetstest');
+  await page.getByLabel('Antal rad 1').fill('1');
+  await page.getByLabel('À-pris rad 1').fill('500');
+  await page.getByRole('button', { name: 'Skapa faktura' }).click();
+  await expect(page.getByText('Faktura 1', { exact: true })).toBeVisible();
+
+  // 4. Injicera elakartad <script>/onerror-payload i fakturans arkiverade documentHtml i IndexedDB
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('AccountingDB');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('invoices', 'readwrite');
+        const store = tx.objectStore('invoices');
+        const getAll = store.getAll();
+        getAll.onsuccess = () => {
+          const inv = getAll.result[0];
+          inv.documentHtml =
+            (inv.documentHtml ?? '<html><body>XSS Testkund AB</body></html>') +
+            '<script>window.__xss=1;parent.__xss=1;</script>' +
+            '<img src=x onerror="window.__xss=2;parent.__xss=2">';
+          store.put(inv);
+        };
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  });
+
+  // 5. Öppna fakturavisaren och verifiera sandbox + att XSS blockerats men fakturan renderas
+  await page.getByRole('button', { name: 'Visa', exact: true }).click();
+  const viewer = page.getByTestId('invoice-viewer');
+  const iframe = viewer.locator('iframe[title="Förhandsvisning av faktura"]');
+  await expect(iframe).toBeVisible();
+  const sandbox = await iframe.getAttribute('sandbox');
+  expect(sandbox).toBe('allow-same-origin');
+  expect(sandbox).not.toContain('allow-scripts');
+
+  const frameBody = viewer.frameLocator('iframe[title="Förhandsvisning av faktura"]').locator('body');
+  await expect(frameBody).toContainText('XSS Testkund AB');
+
+  const xssHit = await page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+  expect(xssHit).toBeUndefined();
+
+  await viewer.getByRole('button', { name: 'Tillbaka' }).click();
+  await expect(viewer).toHaveCount(0);
+
+  // 6. Ladda ned JSON-backup och verifiera att AI-nyckeln INTE ingår
+  const dlPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Ladda ned backup' }).click();
+  const dl = await dlPromise;
+  const dlPath = await dl.path();
+  expect(dlPath).toBeTruthy();
+  const backupText = readFileSync(dlPath!, 'utf-8');
+  expect(backupText).not.toContain(FAKE_KEY);
+});
+
+test('@desktop UI-tabeller: samtliga kalkyler stämmer mellan Översikt, Resultat, Balans, Huvudbok, Moms, Skatt och Deklaration', async ({ page }) => {
+  await freshStart(page);
+
+  // Seeda 5 handverifierade balanserade verifikationer för 2025 direkt i IndexedDB
+  await page.evaluate(async () => {
+    const vouchers = [
+      {
+        date: '2025-02-01', description: 'Försäljning 25 % UI-test',
+        lines: [{ accountId: 1930, amount: 12500 }, { accountId: 3000, amount: -10000 }, { accountId: 2610, amount: -2500 }],
+      },
+      {
+        date: '2025-03-01', description: 'Försäljning 12 % UI-test',
+        lines: [{ accountId: 1930, amount: 5600 }, { accountId: 3001, amount: -5000 }, { accountId: 2620, amount: -600 }],
+      },
+      {
+        date: '2025-04-01', description: 'Inköp kontorsmaterial UI-test',
+        lines: [{ accountId: 5410, amount: 2000 }, { accountId: 2640, amount: 500 }, { accountId: 1930, amount: -2500 }],
+      },
+      {
+        date: '2025-05-01', description: 'EU-tjänst omvänd moms UI-test',
+        lines: [{ accountId: 4531, amount: 4000 }, { accountId: 1930, amount: -4000 }, { accountId: 2645, amount: 1000 }, { accountId: 2614, amount: -1000 }],
+      },
+      {
+        date: '2025-06-01', description: 'Import varor utanför EU UI-test',
+        lines: [{ accountId: 4545, amount: 2000 }, { accountId: 1930, amount: -2000 }, { accountId: 2645, amount: 500 }, { accountId: 2616, amount: -500 }],
+      },
+    ];
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('AccountingDB');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction(['vouchers', 'transactions'], 'readwrite');
+        const vs = tx.objectStore('vouchers');
+        const ts = tx.objectStore('transactions');
+        const now = Date.now();
+        for (const v of vouchers) {
+          const addReq = vs.add({ date: v.date, description: v.description, created_at: now, updated_at: now });
+          addReq.onsuccess = () => {
+            const vid = addReq.result as number;
+            for (const line of v.lines) {
+              ts.add({ voucherId: vid, accountId: line.accountId, amount: line.amount, created_at: now, updated_at: now });
+            }
+          };
+        }
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  });
+
+  // Ladda om så Dashboard/useLiveQuery läser in de seedade posterna
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Översikt' })).toBeVisible();
+
+  const kpi = (label: string) =>
+    page.locator('div').filter({ has: page.getByText(label, { exact: true }) }).last();
+
+  // 1. Översikt (Dashboard)
+  await expectAmount(page, kpi('Tillgångar'), '11600,00');          // 1930(9600) + 2640(500) + 2645(1500)
+  await expectAmount(page, kpi('Skulder & Eget kap.'), '4600,00');  // 2610(2500)+2620(600)+2614(1000)+2616(500)
+  await expectAmount(page, kpi('Intäkter'), '15000,00');
+  await expectAmount(page, kpi('Kostnader'), '8000,00');
+  await expectAmount(page, kpi('Årets resultat'), '7000,00');
+
+  // 2. Rapporter → Resultaträkning
+  await gotoTab(page, 'Rapporter');
+  await expectAmount(page, page.getByText('Summa intäkter', { exact: true }).locator('..'), '15000,00');
+  await expectAmount(page, page.getByText('Summa kostnader', { exact: true }).locator('..'), '8000,00');
+  await expectAmount(page, page.getByText('Årets resultat', { exact: true }).locator('..'), '7000,00');
+
+  // 3. Rapporter → Balansräkning
+  await page.getByRole('button', { name: 'Balansräkning' }).click();
+  await expectAmount(page, page.getByText('Summa tillgångar').locator('..'), '11600,00');
+  await expectAmount(page, page.getByText('Beräknat resultat').locator('..'), '7000,00');
+  await expectAmount(page, page.getByText('Summa eget kap. & skulder').locator('..'), '11600,00');
+
+  // 4. Rapporter → Huvudbok (alla 5 verifikationer syns)
+  await page.getByRole('button', { name: 'Huvudbok' }).click();
+  for (const desc of [
+    'Försäljning 25 % UI-test',
+    'Försäljning 12 % UI-test',
+    'Inköp kontorsmaterial UI-test',
+    'EU-tjänst omvänd moms UI-test',
+    'Import varor utanför EU UI-test',
+  ]) {
+    await expect(page.getByText(new RegExp(desc))).toBeVisible();
+  }
+
+  // Hjälpare för momsruta i MomsTab/SkattTab (div med kod-badge + etikett + belopp)
+  const vatRow = (code: string) =>
+    page.locator('div.flex').filter({ has: page.locator('span.w-10', { hasText: new RegExp(`^${code}$`) }) }).first();
+
+  // 5. Rapporter → Moms (period)
+  await page.getByRole('button', { name: 'Moms (period)' }).click();
+  await expectAmount(page, vatRow('05'), '15000,00');
+  await expectAmount(page, vatRow('10'), '2500,00');
+  await expectAmount(page, vatRow('11'), '600,00');
+  await expectAmount(page, vatRow('21'), '4000,00');
+  await expectAmount(page, vatRow('30'), '1000,00');
+  await expectAmount(page, vatRow('50'), '2000,00');
+  await expectAmount(page, vatRow('60'), '500,00');
+  await expectAmount(page, vatRow('48'), '2000,00');
+  await expectAmount(page, vatRow('49'), '2600,00');
+
+  // 6. Rapporter → Skatt & Deklaration (NE + Egenavgifter + Moms inkl. 21/30/50/60)
+  await page.getByRole('button', { name: 'Skatt & Deklaration' }).click();
+  await expectAmount(page, page.getByText(/R47 Överskott/).locator('..'), '7000,00');
+  await expectAmount(page, page.getByText('Beräknade egenavgifter att avsätta').locator('../..'), '2027,90');
+  await expectAmount(page, vatRow('21'), '4000,00');
+  await expectAmount(page, vatRow('30'), '1000,00');
+  await expectAmount(page, vatRow('50'), '2000,00');
+  await expectAmount(page, vatRow('60'), '500,00');
+  await expectAmount(page, vatRow('48'), '2000,00');
+  await expectAmount(page, vatRow('49'), '2600,00');
+
+  // 7. Rapporter → Deklaration (NE)
+  await page.getByRole('button', { name: 'Deklaration (NE)' }).click();
+  const neRow = (id: string) =>
+    page.locator('div').filter({ has: page.getByText(id, { exact: true }) }).last();
+  await expectAmount(page, neRow('R1'), '15000,00');
+  await expectAmount(page, neRow('R5'), '6000,00');
+  await expectAmount(page, neRow('R6'), '2000,00');
+  await expectAmount(page, neRow('R11'), '7000,00');
+  await expectAmount(page, neRow('B9'), '9600,00');
 });

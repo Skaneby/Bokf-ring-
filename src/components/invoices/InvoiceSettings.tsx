@@ -4,6 +4,7 @@ import {
   CompanySettings, getCompanySettings, saveCompanySettings,
   renderInvoiceHtml, buildTemplateFromTheme, DEFAULT_THEME, TEMPLATE_TOKENS,
   InvoiceTheme, InvoiceFont, FONT_LABELS, validateTemplate,
+  sanitizeInvoiceHtml, injectPrintCsp,
 } from '../../lib/invoice';
 import { RotateCcw, Eye, AlertTriangle, Pencil, Palette, Code, Upload, Image, X } from 'lucide-react';
 import { InvoicePreview } from './InvoicePreview';
@@ -104,7 +105,7 @@ export function InvoiceSettings() {
   const openPreview = (html: string) => {
     const w = window.open('', '_blank');
     if (!w) return;
-    w.document.write(html); w.document.close();
+    w.document.write(injectPrintCsp(sanitizeInvoiceHtml(html))); w.document.close();
   };
 
   return (

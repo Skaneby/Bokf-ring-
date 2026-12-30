@@ -8,15 +8,31 @@
 //   4. Kopiera Client ID → GitHub Secrets → GOOGLE_CLIENT_ID
 //   5. Aktivera "Google Drive API" under APIs & Services → Library
 
-import { buildBackupData, applyBackupData, BackupData } from './backup';
+import {
+  getIdentity, setIdentity, bumpIdentity, compareDb,
+  markSynced, getLatestPostTimestamp, subscribeMutations,
+} from '../db';
+import { buildBackupData, applyBackupData, verifyBackupIntegrity, BackupData } from './backup';
 
-const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+const CLIENT_ID = import.meta.env?.VITE_GOOGLE_CLIENT_ID as string | undefined;
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const FILE_NAME = 'bokforing.json';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
 export type SyncStatus = 'idle' | 'syncing' | 'error';
+export type SyncConflict = 'remote-newer' | 'local-newer' | 'different' | 'empty-local';
+
+export interface PushResult {
+  ok: boolean;
+  verified?: boolean;
+  conflict?: SyncConflict;
+}
+
+export interface PullResult {
+  ok: boolean;
+  conflict?: SyncConflict;
+}
 
 export interface DriveState {
   configured: boolean;
@@ -25,6 +41,8 @@ export interface DriveState {
   lastSync: Date | null;
   error: string | null;
   userEmail: string | null;
+  verified: boolean;
+  hasUnsyncedChanges: boolean;
 }
 
 type Listener = (s: DriveState) => void;
@@ -39,10 +57,14 @@ let userEmail: string | null = null;
 let status: SyncStatus = 'idle';
 let lastSync: Date | null = null;
 let errorMsg: string | null = null;
+let verified = false;
+let hasUnsyncedChanges = false;
 let listeners: Listener[] = [];
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 // Förhindrar att pull → DB-ändring → push triggar en onödig upload
 let suppressNextPush = false;
+// Förhindrar samtidiga push/pull som kan skapa dubblettfiler på Drive
+let isSyncing = false;
 
 // Queue av promises som väntar på att inloggningen ska slutföras
 let pendingSignIns: Array<{ resolve: () => void; reject: (e: Error) => void }> = [];
@@ -52,6 +74,13 @@ function notify() {
   listeners.forEach(l => l(s));
 }
 
+// Markera osynkade ändringar direkt när en lokal databaspost skapas/ändras/raderas
+subscribeMutations(() => {
+  hasUnsyncedChanges = true;
+  verified = false;
+  notify();
+});
+
 export function getState(): DriveState {
   return {
     configured: !!CLIENT_ID,
@@ -60,6 +89,8 @@ export function getState(): DriveState {
     lastSync,
     error: errorMsg,
     userEmail,
+    verified,
+    hasUnsyncedChanges,
   };
 }
 
@@ -71,6 +102,18 @@ export function subscribe(listener: Listener): () => void {
   listeners = [...listeners, listener];
   listener(getState());
   return () => { listeners = listeners.filter(l => l !== listener); };
+}
+
+/** Test-hjälpare för automatiserade synktester utan GIS/nätverk. */
+export function _setSessionForTest(token: string | null, expiryMs = Date.now() + 3_600_000): void {
+  accessToken = token;
+  tokenExpiry = token ? expiryMs : 0;
+  status = 'idle';
+  errorMsg = null;
+  verified = false;
+  hasUnsyncedChanges = false;
+  suppressNextPush = false;
+  isSyncing = false;
 }
 
 // ── Google Identity Services ────────────────────────────────────────────────
@@ -117,8 +160,12 @@ async function getTokenClient() {
       accessToken = resp.access_token as string;
       tokenExpiry = Date.now() + ((resp.expires_in as number) ?? 3600) * 1000;
       errorMsg = null;
-      // Hämta e-postadressen via tokeninfo
-      fetch(`https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${accessToken}`)
+      // Hämta e-postadressen via tokeninfo (POST-body så att token inte hamnar i URL/loggar)
+      fetch('https://www.googleapis.com/oauth2/v3/tokeninfo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ access_token: accessToken }),
+      })
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .then(r => r.json()).then((info: any) => { userEmail = info.email ?? null; })
         .catch(() => {})
@@ -174,7 +221,7 @@ async function findFile(): Promise<string | null> {
   return (json.files?.[0]?.id as string) ?? null;
 }
 
-async function uploadContent(content: string, existingId?: string | null): Promise<void> {
+async function uploadContent(content: string, existingId?: string | null): Promise<string> {
   const metadata = existingId
     ? { name: FILE_NAME }
     : { name: FILE_NAME, parents: ['appDataFolder'] };
@@ -190,6 +237,11 @@ async function uploadContent(content: string, existingId?: string | null): Promi
     body,
   });
   if (!r.ok) throw new Error(`Drive-uppladdning misslyckades: ${r.status}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const resJson: any = await r.json().catch(() => ({}));
+  const id = (resJson?.id as string | undefined) ?? existingId ?? null;
+  if (!id) throw new Error('Google Drive returnerade inget fil-ID efter uppladdning.');
+  return id;
 }
 
 async function downloadContent(fileId: string): Promise<string> {
@@ -200,30 +252,119 @@ async function downloadContent(fileId: string): Promise<string> {
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
-/** Laddar upp aktuell bokföring till Drive. */
-export async function push(): Promise<void> {
+/** Laddar upp aktuell bokföring till Drive med konfliktskydd, kontrollsumma och verifiering (read-back). */
+export async function push(options?: { force?: boolean }): Promise<PushResult> {
   if (!accessToken || Date.now() >= tokenExpiry) {
     errorMsg = 'Inte inloggad på Google Drive';
     status = 'error';
+    verified = false;
     notify();
-    return;
+    return { ok: false, verified: false };
   }
-  if (suppressNextPush) { suppressNextPush = false; return; }
+  if (isSyncing) return { ok: false, verified: false };
+  if (suppressNextPush) { suppressNextPush = false; return { ok: true, verified }; }
+  isSyncing = true;
   status = 'syncing';
   errorMsg = null;
   notify();
+  const prevIdentity = await getIdentity();
   try {
-    const data = await buildBackupData();
-    const json = JSON.stringify(data, null, 2);
     const existingId = await findFile();
-    await uploadContent(json, existingId);
+    if (existingId && !options?.force) {
+      const remoteJson = await downloadContent(existingId);
+      const remote: BackupData = JSON.parse(remoteJson);
+      const local = await getIdentity();
+
+      if (remote.dbId && local && remote.dbId !== local.id) {
+        status = 'error';
+        verified = false;
+        errorMsg = 'Konflikt: Google Drive innehåller en annan bokföring. Hämta från Drive eller tvinga uppladdning.';
+        notify();
+        return { ok: false, verified: false, conflict: 'different' };
+      }
+
+      if ((remote.revision ?? 0) > (local?.revision ?? 0)) {
+        status = 'error';
+        verified = false;
+        errorMsg = `Konflikt: Google Drive har en nyare version (v${remote.revision} vs lokal v${local?.revision ?? 0}). Hämta från Drive först så inga poster skrivs över.`;
+        notify();
+        return { ok: false, verified: false, conflict: 'remote-newer' };
+      }
+
+      const preview = await buildBackupData();
+      if (preview.vouchers.length === 0 && (remote.vouchers?.length ?? 0) > 0) {
+        status = 'error';
+        verified = false;
+        errorMsg = 'Konflikt: lokal bokföring är tom medan Google Drive har verifikationer. Hämta från Drive först.';
+        notify();
+        return { ok: false, verified: false, conflict: 'empty-local' };
+      }
+    }
+
+    await bumpIdentity();
+    const data = await buildBackupData();
+    const preCheck = verifyBackupIntegrity(data);
+    if (!preCheck.ok) {
+      if (prevIdentity) await setIdentity(prevIdentity);
+      status = 'error';
+      verified = false;
+      errorMsg = preCheck.error ?? 'Databasen passerade inte integritetskontrollen före uppladdning.';
+      notify();
+      return { ok: false, verified: false };
+    }
+
+    const json = JSON.stringify(data, null, 2);
+    const uploadedId = await uploadContent(json, existingId);
+
+    // Read-back-verifiering: ladda ned filen direkt och bekräfta att allt sparats säkert
+    const verifiedJson = await downloadContent(uploadedId);
+    let verifiedData: BackupData;
+    try {
+      verifiedData = JSON.parse(verifiedJson);
+    } catch {
+      if (prevIdentity) await setIdentity(prevIdentity);
+      status = 'error';
+      verified = false;
+      hasUnsyncedChanges = true;
+      errorMsg = 'Verifiering misslyckades efter uppladdning (ogiltig JSON) — försök igen.';
+      notify();
+      return { ok: false, verified: false };
+    }
+
+    const readBackOk =
+      verifyBackupIntegrity(verifiedData).ok &&
+      verifiedData.dbId === data.dbId &&
+      verifiedData.revision === data.revision &&
+      verifiedData.checksum === data.checksum &&
+      verifiedData.vouchers.length === data.vouchers.length;
+
+    if (!readBackOk) {
+      if (prevIdentity) await setIdentity(prevIdentity);
+      status = 'error';
+      verified = false;
+      hasUnsyncedChanges = true;
+      errorMsg = 'Verifiering misslyckades efter uppladdning — kontrollera anslutningen och försök igen.';
+      notify();
+      return { ok: false, verified: false };
+    }
+
+    await markSynced();
     lastSync = new Date();
+    hasUnsyncedChanges = false;
+    verified = true;
     status = 'idle';
+    notify();
+    return { ok: true, verified: true };
   } catch (e) {
+    if (prevIdentity) await setIdentity(prevIdentity).catch(() => {});
     status = 'error';
+    verified = false;
     errorMsg = e instanceof Error ? e.message : 'Synkfel vid uppladdning';
+    notify();
+    return { ok: false, verified: false };
+  } finally {
+    isSyncing = false;
   }
-  notify();
 }
 
 /** Hämtar bokföringen från Drive och returnerar rådata (utan att skriva till DB). */
@@ -249,11 +390,60 @@ export async function pullRaw(): Promise<BackupData> {
   }
 }
 
-/** Hämtar bokföringen från Drive och skriver till databasen. */
-export async function pull(): Promise<void> {
-  suppressNextPush = true;
-  const data = await pullRaw();
-  await applyBackupData(data);
+/** Hämtar bokföringen från Drive och skriver till databasen (med integritets- och konfliktskydd). */
+export async function pull(options?: { force?: boolean }): Promise<PullResult> {
+  if (isSyncing) return { ok: false };
+  isSyncing = true;
+  try {
+    const data = await pullRaw();
+    const check = verifyBackupIntegrity(data);
+    if (!check.ok) {
+      status = 'error';
+      verified = false;
+      errorMsg = check.error ?? 'Filen på Google Drive är skadad och lästes inte in.';
+      notify();
+      return { ok: false };
+    }
+    if (!options?.force) {
+      const local = await getIdentity();
+      const verdict = compareDb(local, data);
+      if (verdict === 'local-newer') {
+        status = 'error';
+        verified = false;
+        errorMsg = `Konflikt: lokal bokföring (v${local!.revision}) är nyare än Google Drive (v${data.revision ?? 0}). Synka till Drive först.`;
+        notify();
+        return { ok: false, conflict: 'local-newer' };
+      }
+      if (verdict === 'different') {
+        status = 'error';
+        verified = false;
+        errorMsg = 'Konflikt: Google Drive innehåller en annan bokföring.';
+        notify();
+        return { ok: false, conflict: 'different' };
+      }
+      // Samma revision → kontrollera tidsstämplar så att nyare lokala poster inte skrivs över
+      if (verdict === 'same' && (data.revision ?? 0) === (local?.revision ?? 0)) {
+        const localLatest = await getLatestPostTimestamp();
+        if (localLatest > (data.latestPostAt ?? 0)) {
+          status = 'error';
+          verified = false;
+          errorMsg = 'Konflikt: lokala poster har nyare tidsstämpel än Google Drive på samma version. Synka till Drive först.';
+          notify();
+          return { ok: false, conflict: 'local-newer' };
+        }
+      }
+    }
+    suppressNextPush = true;
+    await applyBackupData(data);
+    suppressNextPush = false;
+    hasUnsyncedChanges = false;
+    verified = true;
+    status = 'idle';
+    notify();
+    return { ok: true };
+  } finally {
+    isSyncing = false;
+  }
 }
 
 /** Logga in + hämta data (används från Välkommen-skärmen). */

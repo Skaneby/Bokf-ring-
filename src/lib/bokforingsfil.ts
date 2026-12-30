@@ -10,7 +10,7 @@
 // Fallback: utan File System Access API (Firefox/Safari) lever bokföringen
 // enbart i webbläsaren, med namn, och manuell backup rekommenderas.
 
-import { db, bumpIdentity } from '../db';
+import { db, bumpIdentity, markSynced } from '../db';
 import { buildBackupData, applyBackupData } from './backup';
 
 const META_KEY = 'bokforingsfil';
@@ -66,6 +66,7 @@ export async function writeToFile(handle: FileSystemFileHandle, name: string): P
   const writable = await handle.createWritable();
   await writable.write(JSON.stringify(backup));
   await writable.close();
+  await markSynced();
 }
 
 // Läser filens identitet UTAN att tillämpa något — används för synkkontrollen
@@ -146,12 +147,12 @@ export type AutoSaver = ReturnType<typeof createAutoSaver>;
 // Registrerar ändringskrokar på alla datatabeller → markDirty.
 // Identitets- och filmeta-nycklarna exkluderas — sparningen själv skriver
 // dem (bumpIdentity) och skulle annars trigga en evig sparloop.
-const SETTINGS_KEYS_EXCLUDED_FROM_SYNC = new Set(['dbIdentity', 'bokforingsfil']);
+const SETTINGS_KEYS_EXCLUDED_FROM_SYNC = new Set(['dbIdentity', 'bokforingsfil', 'lastSyncedAt']);
 
 export function watchDatabase(saver: AutoSaver): void {
   const dataTables = [
     db.accounts, db.vouchers, db.transactions,
-    db.invoices, db.declarations, db.attachments,
+    db.invoices, db.declarations, db.attachments, db.customers,
   ];
   for (const table of dataTables) {
     table.hook('creating', () => { saver.markDirty(); });

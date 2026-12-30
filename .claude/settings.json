@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ ! -d \"$CLAUDE_PROJECT_DIR/tasks\" ]; then mkdir -p \"$CLAUDE_PROJECT_DIR/tasks\"; cat > \"$CLAUDE_PROJECT_DIR/tasks/todo.md\" << 'EOF'\n# Todo\n\n## Aktiv plan\n- [ ]\n\n## Review\n(fylls i när plan är klar)\nEOF\ncat > \"$CLAUDE_PROJECT_DIR/tasks/lessons.md\" << 'EOF'\n# Lessons\n\nRegler som förhindrar upprepade misstag. Uppdateras efter varje korrigering från användaren.\nEOF\necho 'tasks/ skapad automatiskt för detta projekt.'; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

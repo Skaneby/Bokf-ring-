@@ -1,0 +1,32 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "name": "init-tasks",
+            "type": "command",
+            "command": "bash \"$GEMINI_PROJECT_DIR/.agents/hooks/init-tasks.sh\" --gemini-cli",
+            "timeout": 10000,
+            "description": "Skapar tasks/todo.md och tasks/lessons.md automatiskt om tasks/ saknas"
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command|write_file|replace",
+        "hooks": [
+          {
+            "name": "security-guard",
+            "type": "command",
+            "command": "python3 \"$GEMINI_PROJECT_DIR/.agents/hooks/security-guard.py\" --gemini-cli",
+            "timeout": 5000,
+            "description": "Blockerar hårdkodade hemligheter vid filskrivning och destruktiva shell-kommandon"
+          }
+        ]
+      }
+    ]
+  }
+}

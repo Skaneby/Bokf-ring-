@@ -126,15 +126,47 @@ export function SkattTab({ accounts: _accounts, transactions, vouchers }: Props)
       </Card>
 
       <Card title="Momsdeklaration — rut-sammanställning">
-        {momsRow('05', 'Momspliktig försäljning, netto (3000–3002)', moms.box05)}
-        {momsRow('10', 'Utgående moms 25 % (konto 2610)', moms.box10)}
-        {momsRow('11', 'Utgående moms 12 % (konto 2620)', moms.box11)}
-        {momsRow('12', 'Utgående moms 6 % (konto 2630)', moms.box12)}
-        {momsRow('48', 'Ingående moms att dra av (konto 2640)', moms.box48)}
-        {momsRow('49', moms.box49 >= 0 ? 'Moms att betala' : 'Moms att återfå', moms.box49, true)}
-        <p className="px-5 py-3 text-xs text-slate-400">
-          Ruta 20–24 (EU-förvärv och omvänd skattskyldighet) fylls i manuellt i Skatteverkets e-tjänst.
-        </p>
+        {(() => {
+          const hasForvarv = moms.box20 !== 0 || moms.box21 !== 0 || moms.box22 !== 0
+            || moms.box30 !== 0 || moms.box31 !== 0 || moms.box32 !== 0;
+          const hasImport = moms.box50 !== 0 || moms.box60 !== 0 || moms.box61 !== 0 || moms.box62 !== 0;
+          return (
+            <>
+              {momsRow('05', 'Momspliktig försäljning, netto (3000–3002)', moms.box05)}
+              {momsRow('10', 'Utgående moms 25 % (konto 2610)', moms.box10)}
+              {momsRow('11', 'Utgående moms 12 % (konto 2620)', moms.box11)}
+              {momsRow('12', 'Utgående moms 6 % (konto 2630)', moms.box12)}
+
+              {hasForvarv && (
+                <>
+                  {momsRow('20', 'Inköp varor från annat EU-land (4515–4518)', moms.box20)}
+                  {momsRow('21', 'Inköp tjänster från annat EU-land (4531–4533)', moms.box21)}
+                  {momsRow('22', 'Inköp tjänster från land utanför EU (4535–4537)', moms.box22)}
+                  {momsRow('30', 'Utgående moms 25 % på förvärv (2614/2615)', moms.box30)}
+                  {momsRow('31', 'Utgående moms 12 % på förvärv (2624/2625)', moms.box31)}
+                  {momsRow('32', 'Utgående moms 6 % på förvärv (2634/2635)', moms.box32)}
+                </>
+              )}
+
+              {hasImport && (
+                <>
+                  {momsRow('50', 'Beskattningsunderlag vid import (4545–4547)', moms.box50)}
+                  {momsRow('60', 'Utgående moms 25 % på import (2616)', moms.box60)}
+                  {momsRow('61', 'Utgående moms 12 % på import (2626)', moms.box61)}
+                  {momsRow('62', 'Utgående moms 6 % på import (2636)', moms.box62)}
+                </>
+              )}
+
+              {momsRow('48', `Ingående moms att dra av (konto 2640${hasForvarv || hasImport ? ' + 2645' : ''})`, moms.box48)}
+              {momsRow('49', moms.box49 >= 0 ? 'Moms att betala' : 'Moms att återfå', moms.box49, true)}
+              <p className="px-5 py-3 text-xs text-slate-400">
+                {hasForvarv || hasImport
+                  ? 'Rutorna 20–32 (förvärv) och 50–62 (varuimport) avser omvänd skattskyldighet — utgående och ingående moms tar ut varandra när förvärvet är fullt avdragsgillt. Vid import är beloppet i ruta 50 beskattningsunderlaget (tullvärde + tull) från Tullverkets tullräkning.'
+                  : 'Rutorna 20–24 (EU-förvärv) och 50 (varuimport) visas automatiskt när du bokfört sådana köp.'}
+              </p>
+            </>
+          );
+        })()}
       </Card>
 
       {/* Årsavslut (P4) */}

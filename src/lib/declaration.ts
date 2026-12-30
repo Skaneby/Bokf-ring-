@@ -250,7 +250,12 @@ export async function setSubmissionStep(
 
 // ── Utskriftsvy ───────────────────────────────────────────────────────────────
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;')
+   .replace(/</g, '&lt;')
+   .replace(/>/g, '&gt;')
+   .replace(/"/g, '&quot;')
+   .replace(/'/g, '&#39;');
 const kr = (n: number) => n.toLocaleString('sv-SE') + ' kr';
 
 export function renderNePrintHtml(
@@ -278,7 +283,7 @@ export function renderNePrintHtml(
   .foot { margin-top:24px; font-size:12px; color:#64748b; }
   @media print { body { margin:20px; } }
 </style></head><body>
-<h1>Underlag ${blankettTitle} — beskattningsår ${taxYear}</h1>
+<h1>Underlag ${esc(blankettTitle)} — beskattningsår ${taxYear}</h1>
 <div class="muted">${esc(companyName)} · Skapad ${new Date().toISOString().slice(0, 10)} · För manuell inmatning i Skatteverkets e-tjänst</div>
 <table>${tr}</table>
 ${adjusted.length > 0 ? `<div class="foot"><strong>* Manuellt justerade rader:</strong><br>${

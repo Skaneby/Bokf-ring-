@@ -5,6 +5,7 @@ import { formatCurrency } from '../../lib/utils';
 import {
   invoiceTotals, registerPayment, cancelInvoice, getCompanySettings,
   getInvoiceHtml, invoiceFileName, downloadInvoiceFile,
+  sanitizeInvoiceHtml, injectPrintCsp,
 } from '../../lib/invoice';
 import { Printer, Download, Share2, Mail, Ban, CheckCircle, Eye, ArrowLeft } from 'lucide-react';
 import { InvoicePreview } from './InvoicePreview';
@@ -20,7 +21,7 @@ const STATUS_BADGE: Record<Invoice['status'], { label: string; cls: string }> = 
 async function printInvoice(inv: Invoice) {
   const w = window.open('', '_blank');
   if (!w) return;
-  w.document.write(await getInvoiceHtml(inv));
+  w.document.write(injectPrintCsp(sanitizeInvoiceHtml(await getInvoiceHtml(inv))));
   w.document.close();
   w.focus();
   setTimeout(() => w.print(), 250); // låt layouten hinna renderas

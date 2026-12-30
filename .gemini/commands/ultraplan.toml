@@ -1,0 +1,14 @@
+description = "Deep planning mode — xhigh effort, reason through multiple approaches before proposing"
+
+prompt = """
+Enter plan mode for: {{args}}
+
+Use xhigh effort level (state this).
+
+Before proposing a solution:
+1. Reason through at least 3 different approaches.
+2. Show trade-offs explicitly for each.
+3. Recommend one, with reasoning.
+
+Write the resulting plan to tasks/todo.md as checkable items. Do not start implementing until the plan is confirmed.
+"""

@@ -24,6 +24,7 @@ import {
   getInvoiceHtml, invoiceFileName, DEFAULT_COMPANY,
   DEFAULT_TEMPLATE, validateTemplate, REQUIRED_TOKENS,
   buildTemplateFromTheme, DEFAULT_THEME, InvoiceTheme,
+  sanitizeInvoiceHtml, injectPrintCsp,
 } from './lib/invoice';
 import { InvoiceRow } from './db';
 import {
@@ -52,6 +53,8 @@ import {
   addAttachment, deleteAttachment, deleteAttachmentsForVoucher, attachmentCounts,
   validateAttachmentFile, bufferToBase64, base64ToBuffer, AttachmentError,
 } from './lib/attachments';
+import { sanitizeOcrError, OCR_NO_KEY_MESSAGE } from './lib/ocr';
+import { formatCurrency } from './lib/utils';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -2286,9 +2289,10 @@ async function runTests() {
     const restored = await db.attachments.toArray();
     assert(restored.length === 1 && new Uint8Array(restored[0].data)[0] === 9,
       'Backup v2: bilagan återställd med intakt binärdata');
-    // v1-backup (utan attachments) återställs utan fel och tömmer bilagorna
+    // v1-backup (utan attachments och checksumma) återställs utan fel och tömmer bilagorna
     const v1 = { ...backup, version: 1 } as Record<string, unknown>;
     delete v1.attachments;
+    delete v1.checksum;
     await applyBackupData(v1 as never);
     assert((await db.attachments.count()) === 0, 'Backup v1: äldre backup utan bilagor fungerar (bilagor töms)'); }
 
@@ -2684,6 +2688,78 @@ async function runTests() {
     assert(pkg.blanketter.length === 1, 'Seed: NE-SRU-paket byggs (redo för Skatteverkets testtjänst)');
     assert(Number(pkg.blanketter[0].uppgifter.find(u => u.fieldCode === '7400')?.value) > 0,
       'Seed: NE R1 nettoomsättning > 0 i SRU'); }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 31. SÄKERHETSHÄRDNING (XSS, SVG/MIME, CSP, OCR-nyckelskydd)
+  // ═══════════════════════════════════════════════════════════════════════
+  console.log('\n── 31. Säkerhetshärdning ──────────────────────────────\n');
+
+  { const dirty =
+      '<!doctype html><html><head><title>Faktura</title><base href="https://evil.example/"></head><body>' +
+      '<h1>FAKTURA</h1><script>alert(1)</script><ScRiPt>alert(9)</ScRiPt><iframe src="https://evil.example"></iframe>' +
+      '<object data="x"></object><embed src="x">' +
+      '<img src="x" onerror=alert(2)><a href="javascript:alert(3)">k1</a>' +
+      '<a href="vbscript:msgbox(1)">k2</a><a href="data:text/html,<script>1</script>">k3</a>' +
+      '<p>Netto 1 000,00 kr</p></body></html>';
+    const clean = sanitizeInvoiceHtml(dirty);
+    assert(!/<script|<iframe|<object|<embed|<base|onerror=|javascript:|vbscript:|data:text\/html/i.test(clean),
+      'Säkerhet: sanitizeInvoiceHtml tar bort script/ScRiPt/iframe/object/embed/base/onerror/javascript:/vbscript:/data:text/html');
+    assert(clean.includes('<h1>FAKTURA</h1>') && clean.includes('Netto 1 000,00 kr'),
+      'Säkerhet: sanitizeInvoiceHtml behåller giltig faktura-HTML'); }
+
+  { const withCsp = injectPrintCsp('<!doctype html><html><head><title>F</title></head><body>ok</body></html>');
+    assert(withCsp.includes('http-equiv="Content-Security-Policy"') && withCsp.includes("default-src 'none'"),
+      'Säkerhet: injectPrintCsp infogar strikt CSP-meta i <head>');
+    const noHead = injectPrintCsp('<div>ok</div>');
+    assert(noHead.startsWith('<meta http-equiv="Content-Security-Policy"'),
+      'Säkerhet: injectPrintCsp infogar CSP även utan <head>'); }
+
+  { const svgLogo = buildTemplateFromTheme({
+      ...DEFAULT_THEME,
+      logoDataUri: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+',
+    });
+    assert(!svgLogo.includes('svg+xml'), 'Säkerhet: SVG-logotyp blockeras i fakturatema');
+    const quoteLogo = buildTemplateFromTheme({
+      ...DEFAULT_THEME,
+      logoDataUri: 'data:image/png;base64,iVBOR" onerror="alert(1)',
+    });
+    assert(!quoteLogo.includes('onerror='), 'Säkerhet: quote-breaking logoDataUri blockeras i fakturatema'); }
+
+  { validateAttachmentFile({ name: 'a.png', type: 'image/png', size: 100 });
+    validateAttachmentFile({ name: 'b.webp', type: 'image/webp', size: 100 });
+    validateAttachmentFile({ name: 'c.pdf', type: 'application/pdf', size: 100 });
+    let blockedAll = true;
+    for (const [name, type] of [
+      ['bad.svg', 'image/svg+xml'],
+      ['bad.html', 'text/html'],
+      ['bad.js', 'application/javascript'],
+    ]) {
+      let threw = false;
+      try { validateAttachmentFile({ name, type, size: 100 }); }
+      catch (e) { threw = e instanceof AttachmentError; }
+      if (!threw) blockedAll = false;
+    }
+    assert(blockedAll, 'Säkerhet: svg+xml, text/html och application/javascript avvisas som kvittobilaga'); }
+
+  { const noKey = sanitizeOcrError(new Error(OCR_NO_KEY_MESSAGE));
+    assert(noKey === OCR_NO_KEY_MESSAGE, 'Säkerhet: sanitizeOcrError behåller OCR_NO_KEY_MESSAGE');
+    const leaked = sanitizeOcrError(new Error('Fetch failed for https://x?key=AIzaSySecretTestKey1234567890'));
+    assert(!leaked.includes('AIzaSy') && !leaked.includes('key='),
+      'Säkerhet: sanitizeOcrError skrubbar AIza-nycklar och query-parametrar');
+    const badKey = sanitizeOcrError(new Error('API_KEY_INVALID AIzaSySecret999'));
+    assert(badKey.includes('avvisades') && !badKey.includes('AIzaSy'),
+      'Säkerhet: sanitizeOcrError mappar ogiltig nyckel till svenskt meddelande utan läcka'); }
+
+  { const printHtml = renderNePrintHtml(2025, [], 'Test "AB" & <Co>', '<script>x</script>');
+    assert(!printHtml.includes('<script>x</script>') && printHtml.includes('&quot;AB&quot;'),
+      'Säkerhet: renderNePrintHtml escapas mot XSS (blankettTitle + citattecken)'); }
+
+  { const negZero = formatCurrency(-0);
+    const dust = formatCurrency(-1e-15);
+    assert(!negZero.includes('−') && !negZero.includes('-') && negZero.includes('0,00'),
+      'Format: formatCurrency(-0) visar 0,00 utan minustecken');
+    assert(!dust.includes('−') && !dust.includes('-') && dust.includes('0,00'),
+      'Format: formatCurrency(-1e-15) normaliseras till 0,00'); }
 
   // ═══════════════════════════════════════════════════════════════════════
   // SAMMANFATTNING

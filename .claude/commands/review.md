@@ -18,6 +18,7 @@ Gör så här:
    - Regressioner — bryts något befintligt beteende?
    - Edge-cases — tomma värden, noll, negativa belopp, saknade konton, år-/periodgränser.
    - React-fallgropar — hooks före conditional returns; useLiveQuery i toppen.
+   - Säkerhet — inga hårdkodade hemligheter, API-nycklar eller säkerhetsregressioner (XSS, SVG/MIME, OAuth-token i URL, sanitering av faktura-HTML).
    - Enkelhet — onödig komplexitet eller påverkansyta som kan krympas.
 4. **Rapportera** rankat efter allvar (mest allvarligt först), med `fil:rad` och konkret felscenario per fynd. Säg tydligt om allt ser bra ut.
 

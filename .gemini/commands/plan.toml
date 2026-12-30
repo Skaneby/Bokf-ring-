@@ -1,0 +1,8 @@
+description = "Enter standard plan mode for a non-trivial task"
+
+prompt = """
+Enter plan mode for: {{args}}
+
+Write the plan to tasks/todo.md as checkable items before implementing anything.
+Do not start implementing until the plan is confirmed.
+"""

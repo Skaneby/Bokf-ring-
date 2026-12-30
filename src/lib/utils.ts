@@ -5,5 +5,6 @@ const sekFormat = new Intl.NumberFormat('sv-SE', {
 });
 
 export function formatCurrency(amount: number) {
-  return sekFormat.format(amount);
+  const clean = Math.abs(amount) < 0.005 ? 0 : amount;
+  return sekFormat.format(clean);
 }

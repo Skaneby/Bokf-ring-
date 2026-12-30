@@ -3,7 +3,7 @@ import { CheckCircle, ScanLine, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, genId } from '../db';
-import { scanReceipt, hasOcrKey, OCR_NO_KEY_MESSAGE } from '../lib/ocr';
+import { scanReceipt, hasOcrKey, OCR_NO_KEY_MESSAGE, sanitizeOcrError } from '../lib/ocr';
 import { CaptureGrid } from './batchscan/CaptureGrid';
 import { ReviewList } from './batchscan/ReviewList';
 import type { ScanItem, VoucherDraft } from './batchscan/types';
@@ -99,7 +99,7 @@ export function BatchScan() {
         } catch (e) {
           setItems(prev => prev.map(i =>
             i.id === item.id
-              ? { ...i, status: 'error', errorMsg: (e as Error).message }
+              ? { ...i, status: 'error', errorMsg: sanitizeOcrError(e) }
               : i,
           ));
         }

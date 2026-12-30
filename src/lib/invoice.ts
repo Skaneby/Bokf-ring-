@@ -214,7 +214,11 @@ export async function cancelInvoice(invoiceId: number, date: string): Promise<vo
 // ── HTML-rendering ────────────────────────────────────────────────────────────
 
 const esc = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  s.replace(/&/g, '&amp;')
+   .replace(/</g, '&lt;')
+   .replace(/>/g, '&gt;')
+   .replace(/"/g, '&quot;')
+   .replace(/'/g, '&#39;');
 
 // Belopp i tabellen utan valutasymbol (design visar "12 500,00", totaler "… kr")
 const fmt2 = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -303,8 +307,36 @@ export const FONT_LABELS: Record<InvoiceFont, string> = {
 };
 
 const isHexColor = (c: string) => /^#[0-9a-fA-F]{3,8}$/.test(c);
-const isDataImage = (u: string) => /^data:image\/(png|jpe?g|gif|webp|svg\+xml);/.test(u);
+// Tillåt endast base64-kodade rasterbilder (SVG blockeras för att undvika inbäddade skript)
+const isDataImage = (u: string) => /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
 const safeColor = (c: string, fallback: string) => (isHexColor(c) ? c : fallback);
+
+// Sanerar rå faktura-HTML mot skriptinjektion (XSS) innan förhandsvisning/utskrift.
+// Bevarar layout, tabeller och inline-stilar.
+export function sanitizeInvoiceHtml(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*\/?>/gi, '')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<iframe\b[^>]*\/?>/gi, '')
+    .replace(/<object\b[^>]*>[\s\S]*?<\/object>/gi, '')
+    .replace(/<object\b[^>]*\/?>/gi, '')
+    .replace(/<embed\b[^>]*\/?>/gi, '')
+    .replace(/<base\b[^>]*\/?>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/vbscript\s*:/gi, '')
+    .replace(/data\s*:\s*text\/html/gi, '');
+}
+
+// Injicerar en strikt Content-Security-Policy i HTML som öppnas för utskrift/förhandsvisning.
+export function injectPrintCsp(html: string): string {
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, match => `${match}\n${cspMeta}`);
+  }
+  return `${cspMeta}\n${html}`;
+}
 
 // Genererar mall-HTML (med {{tokens}} kvar) från ett tema. Temavärden
 // (färger/text/logo) saneras; kopplingarna är alltid med.
