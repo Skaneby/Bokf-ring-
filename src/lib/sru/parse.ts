@@ -50,10 +50,22 @@ export function parseInfo(bytes: Uint8Array): ParsedInfo {
   expect('#DATABESKRIVNING_SLUT');
   expect('#MEDIELEV_START');
 
-  const sender: SruSender = { orgNumber: expect('#ORGNR'), name: expect('#NAMN') };
-  type OptionalKey = 'address' | 'postalCode' | 'city' | 'contact' | 'email' | 'phone';
+  const orgNumber = expect('#ORGNR');
+  const name = expect('#NAMN');
+  let address: string | undefined;
+  if (i < lines.length && tagOf(lines[i]).tag === '#ADRESS') {
+    address = tagOf(lines[i]).rest;
+    i++;
+  }
+  const sender: SruSender = {
+    orgNumber,
+    name,
+    ...(address !== undefined ? { address } : {}),
+    postalCode: expect('#POSTNR'),
+    city: expect('#POSTORT'),
+  };
+  type OptionalKey = 'contact' | 'email' | 'phone';
   const optional: [string, OptionalKey][] = [
-    ['#ADRESS', 'address'], ['#POSTNR', 'postalCode'], ['#POSTORT', 'city'],
     ['#KONTAKT', 'contact'], ['#EMAIL', 'email'], ['#TELEFON', 'phone'],
   ];
   for (const [tag, key] of optional) {
@@ -63,8 +75,7 @@ export function parseInfo(bytes: Uint8Array): ParsedInfo {
     }
   }
   expect('#MEDIELEV_SLUT');
-  expect('#FIL_SLUT');
-  if (i !== lines.length) throw new SruError('SRU-PARSE-06', 'INFO.SRU: innehåll efter #FIL_SLUT.');
+  if (i !== lines.length) throw new SruError('SRU-PARSE-06', 'INFO.SRU: innehåll efter #MEDIELEV_SLUT.');
   return { skapad: { date, time }, program, filnamn, sender };
 }
 

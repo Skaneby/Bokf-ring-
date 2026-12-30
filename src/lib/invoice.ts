@@ -8,6 +8,8 @@ export interface CompanySettings {
   orgnr: string;
   momsnr: string;          // SE + orgnr + 01
   address: string;
+  postalCode?: string;     // obligatoriskt för SRU INFO.SRU (#POSTNR)
+  city?: string;           // obligatoriskt för SRU INFO.SRU (#POSTORT)
   email: string;
   phone: string;
   bankgiro: string;
@@ -24,13 +26,39 @@ export interface CompanySettings {
 }
 
 export const DEFAULT_COMPANY: CompanySettings = {
-  name: '', orgnr: '', momsnr: '', address: '', email: '', phone: '', bankgiro: '',
+  name: '', orgnr: '', momsnr: '', address: '', postalCode: '', city: '',
+  email: '', phone: '', bankgiro: '',
   contactPerson: '', bankName: '', iban: '', approvedForFskatt: true,
   paymentTermsDays: 30,
   nextInvoiceNumber: 1,
   defaultMethod: 'faktura',
   autoDownloadInvoice: true,
 };
+
+// Hämtar gatuadress, postnummer och postort för SRU (INFO.SRU).
+// Använder explicita fält i första hand och faller tillbaka på svensk
+// postadressrad (t.ex. "111 22 Stockholm") i fritext-adressen.
+export function extractCompanyPostal(company: CompanySettings): {
+  street?: string;
+  postalCode: string;
+  city: string;
+} {
+  const lines = (company.address ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let postalCode = (company.postalCode ?? '').replace(/\s+/g, '');
+  let city = (company.city ?? '').trim();
+  let street: string | undefined;
+
+  for (const line of lines) {
+    const match = /^(\d{3}\s?\d{2})\s+(.+)$/.exec(line);
+    if (match) {
+      if (!postalCode) postalCode = match[1].replace(/\s+/g, '');
+      if (!city) city = match[2].trim();
+    } else if (!street) {
+      street = line;
+    }
+  }
+  return { ...(street ? { street } : {}), postalCode, city };
+}
 
 const SETTINGS_KEY = 'company';
 
@@ -506,6 +534,11 @@ export function renderInvoiceHtml(invoice: Invoice, company: CompanySettings): s
   const kvLine = (k: string, v: string) => v ? `<p><span class="k">${k}:</span> <span style="font-weight:500">${esc(v)}</span></p>` : '';
   const metaRow = (k: string, v: string) => v ? `<div><span class="k">${k}:</span>${esc(v)}</div>` : '';
 
+  const postalLine = [company.postalCode?.trim(), company.city?.trim()].filter(Boolean).join(' ');
+  const fullCompanyAddress = postalLine && !(company.address ?? '').includes(company.city?.trim() || '\0')
+    ? [company.address?.trim(), postalLine].filter(Boolean).join('\n')
+    : company.address;
+
   const values: Record<string, string> = {
     number:          String(invoice.number),
     date:            invoice.date,
@@ -519,7 +552,7 @@ export function renderInvoiceHtml(invoice: Invoice, company: CompanySettings): s
     companyContact:  company.contactPerson ? `<div>${esc(company.contactPerson)}</div>` : '',
     companyOrgnr:    esc(company.orgnr),
     companyMomsnr:   esc(company.momsnr),
-    companyAddress:  esc(company.address),
+    companyAddress:  esc(fullCompanyAddress),
     companyEmail:    esc(company.email),
     companyPhone:    esc(company.phone),
     bankgiro:        kvLine('Bankgiro', company.bankgiro),

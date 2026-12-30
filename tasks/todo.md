@@ -2,6 +2,25 @@
 
 ## Status: December 2026
 
+### Skatteverket SRU-verifiering inför deklaration maj 2027 (Enskild firma / NE)
+- **Fas 1 — Nu / januari 2027 (format & kodrättningar):**
+  - [x] Rättat `#POSTNR` och `#POSTORT` som obligatoriska i `INFO.SRU` (`CompanySettings`, `InvoiceSettings`, `extractCompanyPostal()`, `serialize.ts`, `parse.ts`)
+  - [x] Tagit bort `#FIL_SLUT` ur `INFO.SRU` (slutar på `#MEDIELEV_SLUT` enligt Skatteverkets specifikation; `#FIL_SLUT` behålls enbart i `BLANKETTER.SRU`)
+  - [x] Ändrat fält `7011`/`7012` till `ÅÅÅÅMMDD` utan bindestreck (`20260101` / `20261231`) i `neSru.ts` och `ink2.ts` samt lagt till explicit `2026: 'P4'`
+  - [x] Spärrat tecknet `#` (`0x23`) i `src/lib/sru/encoding.ts`
+  - [x] Uppdaterat `SruExportPanel.tsx` för enskild firma (NE) med direktimport i *Min inkomstdeklaration* + länk till Filöverföring/testtjänsten
+  - [ ] Ladda ned Skatteverkets `Ändringar från och med 2026P4 (zip)` och kontrollera NE:s fältnamnstabell (`NE-2026P4`, `B1–B16`, `R1–R11`, teckenkonvention `*`/`+`/`-`) samt ta beslut om ev. export av `R12–R48`
+- **Fas 2 — Februari 2027 (Skatteverkets testtjänst):**
+  - [ ] Testkör `INFO.SRU` + `BLANKETTER.SRU` med officiellt testpersonnummer (aldrig skarpt personnummer) i Skatteverkets testtjänst för Filöverföring — mål: mottagningskvittens utan nivå 1- eller nivå 2-fel
+  - [ ] Testa vinst, förlust/negativa belopp, `åäöÅÄÖ` (ISO 8859-1) och utelämnade nollrader; spara testkvittensen
+- **Fas 3 — Från 16 mars 2027 (Skarp provimport utan signering):**
+  - [ ] Logga in på *Min inkomstdeklaration* → **Bilagor → Importera** vid *NE* → välj enbart `BLANKETTER.SRU`
+  - [ ] Verifiera bekräftelsen *"Import av filen har lyckats"*, att `B1–B16` / `R1–R11` matchar appens `Deklaration`-flik på kronan, att `åäö` visas rätt och att balansekvationen (`B9 = B10 + B14 + R47`) stämmer
+- **Fas 4 — April / senast 3 maj 2027 (Skarp inlämning):**
+  - [ ] Komplettera eventuella skattemässiga justeringar (`R12–R48`, egenavgifter, räntefördelning m.m.) i *Min inkomstdeklaration*
+  - [ ] Dubbelkolla exakt sista inlämningsdatum på Skatteverkets "Viktiga datum" (2 maj 2027 är en söndag → troligen 3 maj 2027)
+  - [ ] Signera med BankID på *Mina sidor*, spara inlämningskvittensen (PDF) och markera stegen i appens `SruExportPanel`
+
 ### Mall-synk (claude-project-template) & säkerhetsgranskning ✓
 - [x] Synkat `.claude/rules/`, `.claude/settings.json`, `.claude/agents/code-reviewer.md`, `.agents/` och `.gemini/` från `claude-project-template` (behöll egna svenska `.claude/commands/*.md`, `dokumentation.md` och `rutinarbete.md`)
 - [x] Lagt till `GEMINI.md` och `AGENTS.md` (med pekare till `CLAUDE.md`) samt uppdaterat `.gitignore` (spårar agentträd, ignorerar lokala overrides + `*.key`/`*.pem`/`*.p12`/`*service-account*.json`)

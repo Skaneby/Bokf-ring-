@@ -52,7 +52,12 @@ function compareBlankett(a: SruBlankett, b: SruBlankett): number {
 export function normalizePackage(pkg: SruPackage): SruPackage {
   return {
     ...pkg,
-    sender: { ...pkg.sender, orgNumber: toIdNumber12(pkg.sender.orgNumber) },
+    sender: {
+      ...pkg.sender,
+      orgNumber: toIdNumber12(pkg.sender.orgNumber),
+      postalCode: pkg.sender.postalCode.replace(/\s+/g, ''),
+      city: pkg.sender.city.trim(),
+    },
     blanketter: pkg.blanketter
       .map(b => ({
         ...b,
@@ -78,14 +83,16 @@ function infoLines(pkg: SruPackage): string[] {
     `#ORGNR ${s.orgNumber}`,
     `#NAMN ${s.name}`,
   ];
+  // Valfri adress följt av obligatoriska #POSTNR och #POSTORT
+  if (s.address) lines.push(`#ADRESS ${s.address}`);
+  lines.push(`#POSTNR ${s.postalCode}`);
+  lines.push(`#POSTORT ${s.city}`);
   // Frivilliga kontaktuppgifter — raden utelämnas helt om uppgiften saknas
-  if (s.address)    lines.push(`#ADRESS ${s.address}`);
-  if (s.postalCode) lines.push(`#POSTNR ${s.postalCode}`);
-  if (s.city)       lines.push(`#POSTORT ${s.city}`);
-  if (s.contact)    lines.push(`#KONTAKT ${s.contact}`);
-  if (s.email)      lines.push(`#EMAIL ${s.email}`);
-  if (s.phone)      lines.push(`#TELEFON ${s.phone}`);
-  lines.push('#MEDIELEV_SLUT', '#FIL_SLUT');
+  if (s.contact) lines.push(`#KONTAKT ${s.contact}`);
+  if (s.email)   lines.push(`#EMAIL ${s.email}`);
+  if (s.phone)   lines.push(`#TELEFON ${s.phone}`);
+  // INFO.SRU avslutas med #MEDIELEV_SLUT (#FIL_SLUT hör enbart hemma i BLANKETTER.SRU)
+  lines.push('#MEDIELEV_SLUT');
   return lines;
 }
 
@@ -107,7 +114,20 @@ function validatePackage(pkg: SruPackage): void {
   assertValue(pkg.program.name, '#PROGRAM (namn)');
   assertValue(pkg.program.version, '#PROGRAM (version)');
   assertValue(pkg.sender.name, 'uppgiftslämnarens namn');
-  for (const key of ['address', 'postalCode', 'city', 'contact', 'email', 'phone'] as const) {
+  if (!pkg.sender.postalCode || !/^\d+$/.test(pkg.sender.postalCode)) {
+    throw new SruError(
+      'SRU-SENDER-01',
+      'Postnummer saknas eller innehåller annat än siffror — fyll i under Fakturor → Inställningar.',
+    );
+  }
+  if (!pkg.sender.city) {
+    throw new SruError(
+      'SRU-SENDER-02',
+      'Postort saknas — fyll i under Fakturor → Inställningar.',
+    );
+  }
+  assertValue(pkg.sender.city, 'uppgiftslämnarens postort');
+  for (const key of ['address', 'contact', 'email', 'phone'] as const) {
     const v = pkg.sender[key];
     if (v !== undefined) assertValue(v, `uppgiftslämnarens ${key}`);
   }

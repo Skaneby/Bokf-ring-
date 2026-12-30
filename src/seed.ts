@@ -33,6 +33,8 @@ export const SEED_COMPANY: CompanySettings = {
   orgnr: '19121212-1212',
   momsnr: 'SE191212121201',
   address: 'Storgatan 1\n111 22 Stockholm',
+  postalCode: '11122',
+  city: 'Stockholm',
   email: 'test@exempelfirman.se',
   phone: '070-000 00 00',
   bankgiro: '123-4567',

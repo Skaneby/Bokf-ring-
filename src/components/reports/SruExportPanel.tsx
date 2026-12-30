@@ -12,6 +12,7 @@ import { FileDown, ExternalLink, CheckCircle, AlertTriangle } from 'lucide-react
 
 const APP_VERSION = { name: 'LokalBokforing', version: '2.0' };
 const SKV_UPLOAD_URL = 'https://www.skatteverket.se/foretag/inkomstdeklaration/forredovisningsbyraer/tekniskinformationomfiloverforing.4.13948c0e18e810bfa0cca8.html';
+const SKV_NE_IMPORT_URL = 'https://www.skatteverket.se/foretag/inkomstdeklaration/deklareraenskildnaringsverksamhet/importeranebilaganfranettdeklarationsprogram.4.361dc8c15312eff6fd10d2f.html';
 const SKV_MINASIDOR_URL = 'https://www.skatteverket.se/privat/sjalvservice/allaetjanster/mobilappenochminasidor.4.5c1163881590be297b51920.html';
 
 function downloadBytes(filename: string, bytes: Uint8Array) {
@@ -159,14 +160,35 @@ export function SruExportPanel({ taxYear, rows, declaration, type }: Props) {
           )}
         </Step>
 
-        <Step done={!!sub.uploadedAt} n={2} title="Ladda upp filerna hos Skatteverket">
-          <p>
-            Logga in i Skatteverkets e-tjänst för filöverföring och ladda upp båda filerna.{' '}
-            <a href={SKV_UPLOAD_URL} target="_blank" rel="noreferrer"
-               className="inline-flex items-center gap-1 text-slate-900 underline">
-              Till filöverföringen <ExternalLink className="h-3 w-3" />
-            </a>
-          </p>
+        <Step done={!!sub.uploadedAt} n={2} title={type === 'NE' ? 'Importera eller ladda upp hos Skatteverket' : 'Ladda upp filerna hos Skatteverket'}>
+          {type === 'NE' ? (
+            <div className="space-y-1.5">
+              <p>
+                <strong>Enklast för enskild firma:</strong> logga in i <em>Min inkomstdeklaration</em> (öppnar 16 mars 2027) →{' '}
+                <strong>Bilagor → Importera</strong> vid <em>NE</em> och välj enbart <strong>{SRU_FILENAME_BLANKETTER}</strong>.
+                Ingenting skickas in innan du signerar.{' '}
+                <a href={SKV_NE_IMPORT_URL} target="_blank" rel="noreferrer"
+                   className="inline-flex items-center gap-1 text-slate-900 underline">
+                  Guide för NE-import <ExternalLink className="h-3 w-3" />
+                </a>
+              </p>
+              <p className="text-xs text-slate-400">
+                Alternativ / testkörning: ladda upp både <strong>{SRU_FILENAME_INFO}</strong> och <strong>{SRU_FILENAME_BLANKETTER}</strong> i{' '}
+                <a href={SKV_UPLOAD_URL} target="_blank" rel="noreferrer"
+                   className="inline-flex items-center gap-1 text-slate-600 underline">
+                  Filöverföring / testtjänsten <ExternalLink className="h-3 w-3" />
+                </a>
+              </p>
+            </div>
+          ) : (
+            <p>
+              Logga in i Skatteverkets e-tjänst för filöverföring och ladda upp båda filerna.{' '}
+              <a href={SKV_UPLOAD_URL} target="_blank" rel="noreferrer"
+                 className="inline-flex items-center gap-1 text-slate-900 underline">
+                Till filöverföringen <ExternalLink className="h-3 w-3" />
+              </a>
+            </p>
+          )}
           {sub.exportedAt && !sub.uploadedAt && (
             <button
               onClick={() => setSubmissionStep(taxYear, 'uploadedAt', today(), type)}

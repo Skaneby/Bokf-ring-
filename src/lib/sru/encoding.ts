@@ -10,9 +10,11 @@ export class SruError extends Error {
 }
 
 // Tillåtna tecken i fältvärden: skrivbara Latin-1 (utan kontrolltecken).
-// 0x20–0x7E (ASCII) + 0xA0–0xFF (åäö m.fl.). CR/LF är strukturella och
+// 0x20–0x7E (ASCII) + 0xA0–0xFF (åäö m.fl.), exklusive '#' (0x23) som
+// Skatteverket förbjuder i datatypen Sträng. CR/LF är strukturella och
 // tillåts aldrig inuti värden.
 export function isAllowedChar(codePoint: number): boolean {
+  if (codePoint === 0x23) return false;
   return (codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff);
 }
 

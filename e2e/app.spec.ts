@@ -180,6 +180,8 @@ test('@desktop deklaration: NE-värden, justering med omräkning, SRU-export, IN
   await page.getByRole('button', { name: 'Inställningar' }).click();
   await page.getByText('Företagsnamn *').locator('..').locator('input').fill('E2E Firman');
   await page.getByPlaceholder('XXXXXX-XXXX').fill('556000-0167');
+  await page.getByPlaceholder('111 22').fill('111 22');
+  await page.getByPlaceholder('Stockholm').fill('Stockholm');
   await page.getByRole('button', { name: 'Spara inställningar' }).click();
   await expect(page.getByText('Sparat ✓')).toBeVisible();
 

@@ -16,8 +16,8 @@ export interface SruSender {
   orgNumber: string; // 10 eller 12 siffror; normaliseras till 12 med sekelprefix
   name: string;
   address?: string;
-  postalCode?: string;
-  city?: string;
+  postalCode: string; // obligatorisk i INFO.SRU (#POSTNR, enbart siffror)
+  city: string;       // obligatorisk i INFO.SRU (#POSTORT)
   contact?: string;
   email?: string;
   phone?: string;

@@ -155,6 +155,14 @@ export function InvoiceSettings() {
               <input type="tel" value={s.phone} onChange={e => set({ phone: e.target.value })} className={cls} />
             </Field>
           </div>
+          <Field label="Postnummer (krävs för SRU)">
+            <input type="text" value={s.postalCode ?? ''} onChange={e => set({ postalCode: e.target.value })}
+                   placeholder="111 22" inputMode="numeric" className={cls} />
+          </Field>
+          <Field label="Postort (krävs för SRU)">
+            <input type="text" value={s.city ?? ''} onChange={e => set({ city: e.target.value })}
+                   placeholder="Stockholm" className={cls} />
+          </Field>
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">
           <input

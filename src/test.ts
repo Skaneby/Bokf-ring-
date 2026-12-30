@@ -1504,6 +1504,9 @@ async function runTests() {
     const goldenBlank = new Uint8Array(readFileSync(resolve(__dirname, 'test-fixtures/sru-golden/BLANKETTER.SRU')));
     assert(bytesEqual(info, goldenInfo), `Golden: INFO.SRU byte-identisk (${info.length} bytes)`);
     assert(bytesEqual(blanketter, goldenBlank), `Golden: BLANKETTER.SRU byte-identisk (${blanketter.length} bytes)`);
+    const infoText = decodeLatin1(info);
+    assert(infoText.endsWith('#MEDIELEV_SLUT\r\n') && !infoText.includes('#FIL_SLUT'),
+      'Golden: INFO.SRU slutar med #MEDIELEV_SLUT + CRLF och saknar #FIL_SLUT');
     const text = decodeLatin1(blanketter);
     assert(text.indexOf('#BLANKETT INK2R') < text.indexOf('#BLANKETT INK2S'),
       'Golden: blanketter deterministiskt sorterade på blankettkod');
@@ -1546,6 +1549,10 @@ async function runTests() {
   expectSruError(p => { p.blanketter[0].uppgifter[0].value = 'rad1\nrad2'; }, 'SRU-VAL-02', 'Radbrytning i värde');
   expectSruError(p => { p.blanketter[0].uppgifter[0].value = ' 125000'; }, 'SRU-VAL-03', 'Inledande blanksteg');
   expectSruError(p => { p.sender.name = 'Smiley 😀 AB'; }, 'SRU-ENC-01', 'Tecken utanför Latin-1');
+  expectSruError(p => { p.sender.name = 'Firma #1'; }, 'SRU-ENC-01', 'Tecknet # i strängvärde');
+  expectSruError(p => { p.sender.postalCode = ''; }, 'SRU-SENDER-01', 'Saknat postnummer');
+  expectSruError(p => { p.sender.postalCode = 'ABC12'; }, 'SRU-SENDER-01', 'Icke-numeriskt postnummer');
+  expectSruError(p => { p.sender.city = ''; }, 'SRU-SENDER-02', 'Saknad postort');
   expectSruError(p => { p.createdAt.date = '2026-07-08'; }, 'SRU-TS-01', 'Fel datumformat');
   expectSruError(p => { p.blanketter[0].idNumber = '5560000168'; }, 'SRU-ORGNR-01', 'Ogiltigt id-nummer på blankett');
 
@@ -1618,6 +1625,7 @@ async function runTests() {
                      time: `${String(int(0, 23)).padStart(2, '0')}${String(int(0, 59)).padStart(2, '0')}${String(int(0, 59)).padStart(2, '0')}` },
         program: { name: randName(), version: `${int(1, 9)}.${int(0, 9)}` },
         sender: { orgNumber: randOrgnr(), name: randName(),
+                  postalCode: String(int(10000, 99999)), city: randName(),
                   ...(rnd() < 0.5 ? { email: 'test@example.se' } : {}) },
         blanketter,
       };
@@ -1817,9 +1825,10 @@ async function runTests() {
     assert(pkg.blanketter.length === 1, 'NE-SRU: exakt en blankett');
     const b = pkg.blanketter[0];
     assert(b.formCode === NE_FORM_CODE(2025), `NE-SRU: blankettkod ${NE_FORM_CODE(2025)}`);
+    assert(NE_FORM_CODE(2026) === 'NE-2026P4', 'NE-SRU: blankettkod 2026 är NE-2026P4');
     const get = (code: string) => b.uppgifter.find(u => u.fieldCode === code);
-    assert(get('7011')?.value === '2025-01-01', 'NE-SRU: 7011 räkenskapsår från');
-    assert(get('7012')?.value === '2025-12-31', 'NE-SRU: 7012 räkenskapsår till');
+    assert(get('7011')?.value === '20250101', 'NE-SRU: 7011 räkenskapsår från (ÅÅÅÅMMDD)');
+    assert(get('7012')?.value === '20251231', 'NE-SRU: 7012 räkenskapsår till (ÅÅÅÅMMDD)');
     assert(get('7400')?.value === '100000', `NE-SRU: R1 → 7400 = 100000 (fick ${get('7400')?.value})`);
     assert(get('7440') !== undefined && Number(get('7440')!.value) > 0,
       `NE-SRU: R11 bokfört resultat → 7440 (fick ${get('7440')?.value})`);
@@ -1830,8 +1839,10 @@ async function runTests() {
       'NE-SRU: ingen platshållarkod eller overifierad justeringsrad i filen');
     // Nollrader utelämnas: R7 personal = 0 → ingen uppgiftsrad
     assert(get('7502') === undefined, 'NE-SRU: nollrad (R7 → 7502) utelämnas');
-    // Adressen tar bara första raden (SRU-värden får inte innehålla radbrytning)
-    assert(pkg.sender.address === 'Storgatan 1', 'NE-SRU: flerradsadress trunkeras till första raden'); }
+    // Adressen tar bara första raden och extraherar postnr/postort ur rad 2
+    assert(pkg.sender.address === 'Storgatan 1', 'NE-SRU: flerradsadress trunkeras till första raden');
+    assert(pkg.sender.postalCode === '11122' && pkg.sender.city === 'Stockholm',
+      'NE-SRU: postnummer och postort extraheras från adressen'); }
 
   // ── Serialisering av byggt paket ───────────────────────────────────────
   { const pkg = buildNeSruPackage(m2Input);
@@ -1840,11 +1851,15 @@ async function runTests() {
     assert(text.startsWith('#BLANKETT NE-2025P4'),
       'NE-SRU: blankettkod NE-2025P4 (P-suffix från SKV 2161 utgåva 13)');
     assert(text.includes('#IDENTITET 165560000167 20260708 160000'), 'NE-SRU: #IDENTITET med personnummer + frusen tidsstämpel');
-    assert(text.includes('#UPPGIFT 7011 2025-01-01'), 'NE-SRU: #UPPGIFT-rad med datumvärde');
+    assert(text.includes('#UPPGIFT 7011 20250101'), 'NE-SRU: #UPPGIFT-rad med datumvärde (ÅÅÅÅMMDD)');
     assert((text.match(/#FIL_SLUT/g) ?? []).length === 1, 'NE-SRU: exakt en #FIL_SLUT');
     const info = decodeLatin1(files.info);
     assert(info.includes('#ORGNR 165560000167') && info.includes('#NAMN Enkla Firman'),
-      'NE-SRU: INFO.SRU med uppgiftslämnare'); }
+      'NE-SRU: INFO.SRU med uppgiftslämnare');
+    assert(info.includes('#POSTNR 11122') && info.includes('#POSTORT Stockholm'),
+      'NE-SRU: INFO.SRU innehåller obligatoriska #POSTNR och #POSTORT');
+    assert(!info.includes('#FIL_SLUT') && info.endsWith('#MEDIELEV_SLUT\r\n'),
+      'NE-SRU: INFO.SRU slutar med #MEDIELEV_SLUT utan #FIL_SLUT'); }
 
   // ── Justeringar följer med i exporten ──────────────────────────────────
   { const adjRows = buildNeRows(m2Vouchers, m2Txs, 2025, { R1: { value: 90000 } });
@@ -1937,15 +1952,16 @@ async function runTests() {
   { const rows = buildInk2Rows(abVouchers, abTxs, 2025);
     const pkg = buildInk2SruPackage({
       taxYear: 2025, rows,
-      company: { ...DEFAULT_COMPANY, name: 'Exempel AB', orgnr: '165560000167' },
+      company: { ...DEFAULT_COMPANY, name: 'Exempel AB', orgnr: '165560000167', postalCode: '11122', city: 'Stockholm' },
       createdAt: { date: '20260708', time: '170000' },
       program: { name: 'LokalBokforing', version: '2.0' },
     });
     assert(pkg.blanketter.length === 1, 'INK2-SRU: endast INK2R exporteras (INK2S saknar kontomappade koder)');
     assert(pkg.blanketter[0].formCode === INK2R_FORM_CODE(2025), `INK2-SRU: blankettkod ${INK2R_FORM_CODE(2025)}`);
+    assert(INK2R_FORM_CODE(2026) === 'INK2R-2026P4', 'INK2-SRU: blankettkod 2026 är INK2R-2026P4');
     const b = pkg.blanketter[0];
     const get = (code: string) => b.uppgifter.find(u => u.fieldCode === code);
-    assert(get('7011')?.value === '2025-01-01', 'INK2-SRU: period på INK2R');
+    assert(get('7011')?.value === '20250101', 'INK2-SRU: period på INK2R (ÅÅÅÅMMDD)');
     assert(get('7410')?.value === '240000', `INK2-SRU: 3.1 → 7410 = 240000 (fick ${get('7410')?.value})`);
     assert(get('7281')?.value === '195000', 'INK2-SRU: 2.26 kassa/bank → 7281');
     assert(get('7450')?.value === '160000', 'INK2-SRU: årets vinst → 7450 (3.26)');
@@ -1962,7 +1978,7 @@ async function runTests() {
     const rowsMinus = buildInk2Rows(abVouchers, abTxs, 2025, { '3.2': { value: -5000 } });
     const mk = (rows2: typeof rowsPlus) => buildInk2SruPackage({
       taxYear: 2025, rows: rows2,
-      company: { ...DEFAULT_COMPANY, name: 'Exempel AB', orgnr: '165560000167' },
+      company: { ...DEFAULT_COMPANY, name: 'Exempel AB', orgnr: '165560000167', postalCode: '11122', city: 'Stockholm' },
       createdAt: { date: '20260708', time: '170000' },
       program: { name: 'LokalBokforing', version: '2.0' },
     }).blanketter[0].uppgifter;

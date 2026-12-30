@@ -12,13 +12,13 @@
 import { Voucher, Transaction } from '../db';
 import { NeRow, NeAdjustments } from './declaration';
 import { SruPackage, SruUppgift } from './sru';
-import { CompanySettings } from './invoice';
+import { CompanySettings, extractCompanyPostal } from './invoice';
 
 export const INK2_FALTKODER_VERIFIED = true;
 
 // P-suffix per beskattningsår — VERIFIERAS mot årets blankett/testtjänsten
-// (NE 2025 = P4; INK2 antas följa samma utgåvecykel)
-const INK2_FORM_VERSION: Record<number, string> = {};
+// (NE 2025/2026 = P4; INK2 antas följa samma utgåvecykel)
+const INK2_FORM_VERSION: Record<number, string> = { 2025: 'P4', 2026: 'P4' };
 export const INK2R_FORM_CODE = (taxYear: number) =>
   `INK2R-${taxYear}${INK2_FORM_VERSION[taxYear] ?? 'P4'}`;
 export const INK2S_FORM_CODE = (taxYear: number) =>
@@ -307,10 +307,11 @@ export interface Ink2SruInput {
 // fältkoder och kompletteras i e-tjänsten.
 export function buildInk2SruPackage(input: Ink2SruInput): SruPackage {
   const { taxYear, rows, company, createdAt, program } = input;
+  const { street, postalCode, city } = extractCompanyPostal(company);
 
   const uppgifter: SruUppgift[] = [
-    { fieldCode: '7011', value: `${taxYear}-01-01` },
-    { fieldCode: '7012', value: `${taxYear}-12-31` },
+    { fieldCode: '7011', value: `${taxYear}0101` },
+    { fieldCode: '7012', value: `${taxYear}1231` },
   ];
   for (const def of INK2R_LINES) {
     if (!def.sruCode) continue;
@@ -329,7 +330,12 @@ export function buildInk2SruPackage(input: Ink2SruInput): SruPackage {
     sender: {
       orgNumber: company.orgnr,
       name: company.name,
+      ...(street ? { address: street } : {}),
+      postalCode,
+      city,
+      ...(company.contactPerson ? { contact: company.contactPerson } : {}),
       ...(company.email ? { email: company.email } : {}),
+      ...(company.phone ? { phone: company.phone } : {}),
     },
     blanketter: [
       {
