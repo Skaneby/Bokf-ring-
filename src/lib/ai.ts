@@ -6,6 +6,8 @@ import { db, Account } from '../db';
 
 // ── Inställningar ─────────────────────────────────────────────────────────────
 
+export const GEMINI_MODEL = 'gemini-helium';
+
 export interface AiSettings {
   apiKey: string;
   validatedAt?: string; // sätts endast efter lyckat testanrop
@@ -42,13 +44,22 @@ export function gateMessage(settings: AiSettings): string | null {
 // Validering = riktigt anrop mot Gemini. Fel mappas till begriplig svenska.
 export async function validateApiKey(apiKey: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { GoogleGenerativeAI } = await import('@google/generative-ai');
-    const model = new GoogleGenerativeAI(apiKey.trim())
-      .getGenerativeModel({ model: 'gemini-2.5-flash' });
-    await model.generateContent('Svara med exakt ett ord: OK');
+    const { GoogleGenAI } = await import('@google/genai');
+    const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+    await ai.interactions.create({
+      model: GEMINI_MODEL,
+      input: 'Svara med exakt ett ord: OK',
+      store: false,
+    });
     return { ok: true };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (/API_KEY_HTTP_REFERRER_BLOCKED|referer/i.test(msg)) {
+      return {
+        ok: false,
+        error: 'Nyckeln är låst till en annan webbadress i Google Cloud Console — lägg till https://skaneby.github.io/* under webbplatsbegränsningar.',
+      };
+    }
     if (/API key not valid|API_KEY_INVALID|400|403/i.test(msg)) {
       return { ok: false, error: 'Nyckeln avvisades av Google — kontrollera att den är korrekt kopierad.' };
     }
@@ -190,16 +201,23 @@ export async function askAi(
   history: ChatMsg[],
   message: string,
 ): Promise<string> {
-  const { GoogleGenerativeAI } = await import('@google/generative-ai');
-  const model = new GoogleGenerativeAI(apiKey.trim()).getGenerativeModel({
-    model: 'gemini-2.5-flash',
-    systemInstruction: systemPrompt,
+  const { GoogleGenAI } = await import('@google/genai');
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+  const input = [
+    ...history.map(m =>
+      m.role === 'user'
+        ? { type: 'user_input' as const, content: [{ type: 'text' as const, text: m.text }] }
+        : { type: 'model_output' as const, content: [{ type: 'text' as const, text: m.text }] },
+    ),
+    { type: 'user_input' as const, content: [{ type: 'text' as const, text: message }] },
+  ];
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    system_instruction: systemPrompt,
+    input,
+    store: false,
   });
-  const chat = model.startChat({
-    history: history.map(m => ({ role: m.role, parts: [{ text: m.text }] })),
-  });
-  const result = await chat.sendMessage(message);
-  return result.response.text();
+  return interaction.output_text ?? '';
 }
 
 // ── Onboarding-flagga ─────────────────────────────────────────────────────────

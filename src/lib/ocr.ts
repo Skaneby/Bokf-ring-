@@ -1,4 +1,4 @@
-import { getAiSettings } from './ai';
+import { getAiSettings, GEMINI_MODEL } from './ai';
 
 export interface ReceiptData {
   date?: string;            // YYYY-MM-DD
@@ -31,6 +31,9 @@ export function sanitizeOcrError(err: unknown): string {
   const cleaned = raw
     .replace(/AIza[A-Za-z0-9_-]+/g, '[REDACTED]')
     .replace(/key=[^&\s]+/gi, 'key=[REDACTED]');
+  if (/API_KEY_HTTP_REFERRER_BLOCKED|referer/i.test(cleaned)) {
+    return 'Gemini-nyckeln blockeras av webbplatsbegränsningen — tillåt https://skaneby.github.io/* i Google Cloud Console.';
+  }
   if (/API key not valid|API_KEY_INVALID|400|403/i.test(cleaned)) {
     return 'Gemini-nyckeln avvisades — kontrollera den under AI-fliken.';
   }
@@ -54,9 +57,8 @@ export async function scanReceipt(file: File): Promise<ReceiptData> {
   try {
     const base64 = await toBase64(file);
     // Ladda SDK:n först när skanning används — hålls utanför startbundeln
-    const { GoogleGenerativeAI } = await import('@google/generative-ai');
-    const genAI = new GoogleGenerativeAI(key);
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+    const { GoogleGenAI } = await import('@google/genai');
+    const ai = new GoogleGenAI({ apiKey: key });
 
     const prompt = `Du är en assistent som läser kvitton och fakturor.
 Analysera bilden och extrahera följande information i JSON-format:
@@ -69,12 +71,20 @@ Analysera bilden och extrahera följande information i JSON-format:
 }
 Svara ENBART med giltig JSON, ingen annan text.`;
 
-    const result = await model.generateContent([
-      prompt,
-      { inlineData: { mimeType: file.type as any, data: base64 } },
-    ]);
+    const interaction = await ai.interactions.create({
+      model: GEMINI_MODEL,
+      input: [
+        { type: 'text', text: prompt },
+        {
+          type: 'image',
+          data: base64,
+          mime_type: (file.type || 'image/jpeg') as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic' | 'image/heif',
+        },
+      ],
+      store: false,
+    });
 
-    const text = result.response.text().trim().replace(/```json|```/g, '').trim();
+    const text = (interaction.output_text ?? '').trim().replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(text);
 
     return {

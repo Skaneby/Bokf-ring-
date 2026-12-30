@@ -3,7 +3,7 @@
 ## Stack
 - React 19 + TypeScript + Vite 6 + Tailwind CSS v4
 - Dexie.js (IndexedDB) — all data lagras lokalt i webbläsaren, ingen backend
-- @google/generative-ai (Gemini 2.5 Flash) — OCR-skanning av kvitton
+- @google/genai (Gemini Helium / gemini-helium) — AI-chatt och OCR-skanning av kvitton
 - vite-plugin-pwa — PWA med auto-uppdatering via service worker
 - date-fns med svenska locale
 

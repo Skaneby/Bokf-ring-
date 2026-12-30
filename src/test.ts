@@ -41,6 +41,7 @@ import { buildInk2Rows, buildInk2SruPackage, INK2R_FORM_CODE } from './lib/ink2'
 import {
   getAiSettings, saveAiSettings, hasValidKey, gateMessage, NO_KEY_REPLY,
   buildSystemPrompt, isOnboardingDone, markOnboardingDone,
+  GEMINI_MODEL, validateApiKey, askAi,
 } from './lib/ai';
 import { matchesSearch } from './components/reports/shared';
 import { periodRange, periodLabel, splitByPeriod } from './lib/period';
@@ -2760,6 +2761,115 @@ async function runTests() {
       'Format: formatCurrency(-0) visar 0,00 utan minustecken');
     assert(!dust.includes('−') && !dust.includes('-') && dust.includes('0,00'),
       'Format: formatCurrency(-1e-15) normaliseras till 0,00'); }
+
+  // ── AI (@google/genai Interactions API & HTTP Referrer-fel) ────────────
+  {
+    const origFetch = globalThis.fetch;
+    try {
+      let lastUrl = '';
+      let lastMethod = '';
+      let lastApiKeyHeader = '';
+      let lastBody: Record<string, unknown> = {};
+      let nextStatus = 200;
+      let nextPayload: unknown = {
+        id: 'int_1',
+        status: 'completed',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: 'OK' }] }],
+      };
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(input, init);
+        lastUrl = req.url;
+        lastMethod = req.method;
+        lastApiKeyHeader = req.headers.get('x-goog-api-key') ?? '';
+        const text = await req.clone().text();
+        lastBody = text ? JSON.parse(text) : {};
+        return new Response(JSON.stringify(nextPayload), {
+          status: nextStatus,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      assert(GEMINI_MODEL === 'gemini-helium', 'AI: GEMINI_MODEL är gemini-helium');
+
+      const validRes = await validateApiKey('AIzaTestKey12345');
+      assert(validRes.ok === true, 'AI: validateApiKey returnerar ok: true vid 200');
+      assert(
+        lastMethod === 'POST' && lastUrl === 'https://generativelanguage.googleapis.com/v1/interactions',
+        'AI: validateApiKey anropar Interactions API v1 via POST',
+      );
+      assert(
+        lastApiKeyHeader === 'AIzaTestKey12345' && !lastUrl.includes('AIzaTestKey12345') && !lastUrl.includes('key='),
+        'AI: validateApiKey skickar nyckel i x-goog-api-key-header (ej i URL)',
+      );
+      assert(
+        lastBody.model === 'gemini-helium' && lastBody.store === false,
+        'AI: validateApiKey använder gemini-helium och store: false',
+      );
+
+      nextStatus = 403;
+      nextPayload = { error: { code: 403, message: 'API_KEY_HTTP_REFERRER_BLOCKED: Referer rejected' } };
+      const refErr = await validateApiKey('AIzaTestKey12345');
+      assert(
+        refErr.ok === false && !!refErr.error?.includes('https://skaneby.github.io/*'),
+        'AI: validateApiKey mappar API_KEY_HTTP_REFERRER_BLOCKED till svenskt domäntips',
+      );
+
+      nextStatus = 400;
+      nextPayload = { error: { code: 400, message: 'API_KEY_INVALID' } };
+      const invErr = await validateApiKey('AIzaBadKey');
+      assert(
+        invErr.ok === false && !!invErr.error?.includes('avvisades'),
+        'AI: validateApiKey mappar API_KEY_INVALID till svenskt felmeddelande',
+      );
+
+      nextStatus = 429;
+      nextPayload = { error: { code: 429, message: 'Resource exhausted: quota exceeded' } };
+      const quotaErr = await validateApiKey('AIzaTestKey12345');
+      assert(
+        quotaErr.ok === false && !!quotaErr.error?.includes('kvoten'),
+        'AI: validateApiKey mappar 429/quota till svenskt felmeddelande',
+      );
+
+      nextStatus = 200;
+      nextPayload = {
+        id: 'int_2',
+        status: 'completed',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Svar om moms' }] }],
+      };
+      const reply = await askAi(
+        'AIzaTestKey12345',
+        'Systemprompt',
+        [
+          { role: 'user', text: 'Hej' },
+          { role: 'model', text: 'Hej!' },
+        ],
+        'Hur bokför jag moms?',
+      );
+      const sentSteps = Array.isArray(lastBody.input) ? lastBody.input as Array<{ type: string; content: Array<{ type: string; text: string }> }> : [];
+      assert(reply === 'Svar om moms', 'AI: askAi returnerar output_text från svaret');
+      assert(
+        lastBody.model === 'gemini-helium' && lastBody.store === false && lastBody.system_instruction === 'Systemprompt',
+        'AI: askAi skickar model, store: false och system_instruction',
+      );
+      assert(
+        sentSteps.length === 3 &&
+          sentSteps[0]?.type === 'user_input' &&
+          sentSteps[1]?.type === 'model_output' &&
+          sentSteps[2]?.type === 'user_input' &&
+          sentSteps[2]?.content?.[0]?.text === 'Hur bokför jag moms?',
+        'AI: askAi bygger 3 steg (user_input, model_output, user_input) i stateless input',
+      );
+
+      const ocrRefErr = sanitizeOcrError(new Error('API_KEY_HTTP_REFERRER_BLOCKED AIzaSySecret12345'));
+      assert(
+        ocrRefErr.includes('https://skaneby.github.io/*') && !ocrRefErr.includes('AIzaSy'),
+        'Säkerhet: sanitizeOcrError mappar referrer-blockering och skrubbar AIza-nycklar',
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
 
   // ═══════════════════════════════════════════════════════════════════════
   // SAMMANFATTNING

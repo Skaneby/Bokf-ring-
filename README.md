@@ -58,7 +58,7 @@ Push till `main` triggar GitHub Actions som bygger och deployar till GitHub Page
 | UI | React 19 + TypeScript + Tailwind CSS v4 |
 | Bygge | Vite 6 + vite-plugin-pwa |
 | Lagring | Dexie.js (IndexedDB) — allt stannar i din webbläsare |
-| AI | @google/generative-ai (Gemini 2.5 Flash) |
+| AI | @google/genai (Gemini Helium) |
 | Datum | date-fns med svensk locale |
 
 ## Dataintegritet

@@ -154,6 +154,11 @@ export function AiChat({ seed, onSeedConsumed }: { seed?: string | null; onSeedC
             Nyckeln sparas <strong>enbart lokalt i din webbläsare</strong> och valideras
             med ett testanrop innan den godkänns.
           </p>
+          <p className="text-xs text-slate-500">
+            <strong>Säkerhetstips:</strong> I Google Cloud Console (Credentials → din nyckel) kan du låsa nyckeln till{' '}
+            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">https://skaneby.github.io/*</code>{' '}
+            och begränsa den till enbart <strong>Generative Language API</strong>.
+          </p>
           <div className="flex flex-wrap gap-2">
             <input
               type="password"
